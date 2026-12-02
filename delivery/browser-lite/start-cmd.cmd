@@ -10,7 +10,8 @@ if not exist "%~dp0site\index.html" (
   if "%YUANQIN_ACTION%"=="open" pause
   exit /b 1
 )
-rem Serve only the packaged manifest entries using Windows PowerShell and .NET.
+rem Keep serving requests while Windows START opens the default browser.
+rem The URL below is fixed; no request or file path becomes a shell command.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "$origin = 'http://127.0.0.1:17863/'; $healthPath = '/.yuanqin-cmd-health';" ^
@@ -26,7 +27,7 @@ rem Serve only the packaged manifest entries using Windows PowerShell and .NET.
   "  if (!$path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid site manifest' };" ^
   "  $routes.Add('/' + $entry.name, @{ path=$path; mime=$entry.mime });" ^
   "};" ^
-  "function Open-Editor { if ($env:YUANQIN_ACTION -eq 'open') { Start-Process -FilePath $origin } };" ^
+  "function Open-Editor { if ($env:YUANQIN_ACTION -eq 'open') { Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c start '+$origin) -WindowStyle Hidden } };" ^
   "function Is-CurrentService {" ^
   "  try {" ^
   "    $probe=[Net.HttpWebRequest]::Create($origin.TrimEnd('/')+$healthPath);" ^

@@ -44,14 +44,18 @@ $service = Start-Process @options @entry
 $childId = $null
 try {
   $ready = $false
-  for ($i = 0; $i -lt 50 -and -not $service.HasExited; $i++) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  $lastProbeError = ''
+  while ([DateTime]::UtcNow -lt $deadline -and -not $service.HasExited) {
     try {
       $health = Invoke-WebRequest "$origin/.yuanqin-cmd-health" -UseBasicParsing -TimeoutSec 2
       if ($health.Content -ceq $expectedHealth) { $ready = $true; break }
-    } catch [System.Net.Http.HttpRequestException] { } catch [System.Net.WebException] { }
+    } catch { $lastProbeError = $_.Exception.Message }
     Start-Sleep -Milliseconds 150
   }
-  if (-not $ready) { throw "CMD did not start: $(Get-Content -LiteralPath $entry.RedirectStandardError -Raw)" }
+  if (-not $ready) {
+    throw "CMD did not start ($lastProbeError). $(Get-Content -LiteralPath $entry.RedirectStandardOutput -Raw) $(Get-Content -LiteralPath $entry.RedirectStandardError -Raw)"
+  }
   $listener = @(Get-NetTCPConnection -State Listen -LocalPort $port)
   if ($listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected listening interface.' }
   $child = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener[0].OwningProcess)"
@@ -64,7 +68,7 @@ try {
   if (-not $service.WaitForExit(8000) -or $service.ExitCode -ne 0) { throw 'CMD did not exit cleanly.' }
 } finally {
   if (-not $service.HasExited) {
-    if ($childId) { Run-Control '--stop' 0 }
+    if ($childId) { try { Run-Control '--stop' 0 } catch { Write-Warning $_.Exception.Message } }
     if (-not $service.WaitForExit(4000)) {
       Get-CimInstance Win32_Process -Filter "ParentProcessId=$($service.Id) AND Name='powershell.exe'" |
         ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
