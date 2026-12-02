@@ -49,13 +49,14 @@ try {
   Run-Setup $installerPath "/S /D=$installDir"
   $registration = Get-ItemProperty -LiteralPath $registry
   if ($registration.InstallLocation -ne $installDir -or -not (Test-Path -LiteralPath $uninstaller)) { throw 'Missing installation.' }
-  $shell = New-Object -ComObject WScript.Shell
-  if (-not (Test-Path -LiteralPath $shortcut) -or $shell.CreateShortcut($shortcut).TargetPath -ne $launcher) {
-    throw 'Invalid Start menu shortcut.'
-  }
+  if (-not (Test-Path -LiteralPath $shortcut)) { throw "Missing Start menu shortcut: $shortcut" }
   [IO.File]::WriteAllText($score, 'preserve me')
-  $service = Start-Process -FilePath $launcher -ArgumentList '--headless','--no-open' -WindowStyle Hidden -PassThru
+  $service = Start-Process -FilePath $shortcut -ArgumentList '--headless','--no-open' -WindowStyle Hidden -PassThru
   Check-Service
+  # Windows may expand an 8.3 segment in the shortcut target on launch.
+  if ((Get-FileHash -LiteralPath $service.Path).Hash -ne (Get-FileHash -LiteralPath $launcher).Hash) {
+    throw "Shortcut opened an unexpected executable: $($service.Path)"
+  }
   $listeners = @(Get-NetTCPConnection -State Listen -OwningProcess $service.Id)
   if ($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].LocalPort -ne 17863) {
     throw 'Unexpected listening interface.'
