@@ -3,6 +3,7 @@
 
 import { isTauri } from "@tauri-apps/api/core";
 import { isTouchWorkspace } from "../bootstrap/device-mode";
+import { browserLite } from "../common/edition";
 
 export function isTauriRuntime(): boolean {
   try {
@@ -10,6 +11,12 @@ export function isTauriRuntime(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Offer an explicit download when the local browser cannot bind a writable file. */
+export function needsBrowserFileHandoff(): boolean {
+  return !isTauriRuntime() && (browserLite || isTouchWorkspace())
+    && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker !== "function";
 }
 
 export function decodeJpwabc(bytes: Uint8Array): string {
@@ -142,8 +149,7 @@ export async function saveBytes(
   defaultName: string,
   mime = "application/octet-stream",
 ): Promise<boolean> {
-  if (!isTauriRuntime() && isTouchWorkspace()
-    && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker !== "function") {
+  if (needsBrowserFileHandoff()) {
     const bytes = typeof source === "function" ? await source() : source;
     const { handoffMobileFile } = await import("./mobile-file");
     return await handoffMobileFile(bytes, defaultName, mime) !== "cancelled";
@@ -194,7 +200,7 @@ export async function saveByteFiles(
   const picker = (window as unknown as {
     showDirectoryPicker?: (options: unknown) => Promise<BrowserDirectoryHandle>;
   }).showDirectoryPicker;
-  if (typeof picker !== "function" && isTouchWorkspace()) {
+  if (typeof picker !== "function" && (browserLite || isTouchWorkspace())) {
     const base = files[0].name.replace(/(?:-第\d+页)?\.[^.]+$/, "");
     return saveBytes(async () => (await import("./file-archive")).archiveByteFiles(files), `${base}-PNG.zip`, "application/zip");
   }

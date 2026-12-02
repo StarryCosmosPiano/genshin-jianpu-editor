@@ -1,6 +1,10 @@
 额外许可证来源
 ==============================
 
+ANTLR4-BSD.txt
+ANTLR 4.13.2 官方原文 https://github.com/antlr/antlr4/blob/4.13.2/LICENSE.txt
+浏览器轻量安装包附带这份运行时许可，npm 分发的 antlr4 未收录单独的许可文件。
+
 Bravura-OFL.txt
 官方来源：https://github.com/steinbergmedia/bravura/blob/master/LICENSE.txt
 下载地址：https://raw.githubusercontent.com/steinbergmedia/bravura/master/LICENSE.txt

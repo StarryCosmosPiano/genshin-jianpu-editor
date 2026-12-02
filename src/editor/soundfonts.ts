@@ -1,4 +1,5 @@
 import { SoundFont2 } from "soundfont2";
+import { browserLite } from "../common/edition";
 import { isTauriRuntime } from "./fileio";
 
 const SOUNDFONT_DIR = "soundfonts";
@@ -11,7 +12,7 @@ export function parseSoundfont(bytes: Uint8Array): SoundFont2 {
   return parsed;
 }
 
-const bundledSoundfontUrls = import.meta.glob<string>(
+const bundledSoundfontUrls: Record<string, string> = browserLite ? {} : import.meta.glob<string>(
   "../assets/soundfonts/*.sf2",
   { eager: true, query: "?url", import: "default" },
 );

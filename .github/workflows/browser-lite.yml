@@ -1,0 +1,66 @@
+name: Windows Browser Lite
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '已有版本的发布标签，例如 yuanqin-v0.5.0'
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Verify existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "yuanqin-v$version") { throw 'Release tag does not match the application version.' }
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json tagName
+      - run: npm ci
+      - name: Build lightweight installer
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          Invoke-WebRequest 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS checksum mismatch.' }
+          $nsis = Join-Path $env:RUNNER_TEMP 'yuanqin-nsis'
+          Expand-Archive -LiteralPath $archive -DestinationPath $nsis
+          $env:MAKENSIS = Join-Path $nsis 'nsis-3.13\makensis.exe'
+          npm run package:browser-lite
+      - name: Install and test offline in Chrome and Edge
+        run: |
+          $setup = (Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe').FullName
+          ./delivery/browser-lite/verify-install.ps1 -Installer $setup -OpenDefaultBrowser
+      - name: Upload verified installer to existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $releaseCommit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" --jq .sha
+          if ($releaseCommit -ne (git rev-parse HEAD)) { throw 'Release tag changed during the build.' }
+          $setup = (Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe').FullName
+          Get-FileHash -LiteralPath $setup
+          gh release upload $env:RELEASE_TAG $setup --repo $env:GITHUB_REPOSITORY --clobber

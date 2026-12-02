@@ -74,6 +74,7 @@ import {
 } from "../layout/style";
 import { Point } from "../common/geom";
 import { detachedSvgBounds } from "../common/measure";
+import { browserLite, recognitionEditionMessage } from "../common/edition";
 import { approximateFraction, Fraction } from "../common/fraction";
 import { inputEntryFromNote, sourceAtActiveEnd } from "./input-entry";
 import { keyboardNoteForKey } from "./keyboard-note";
@@ -82,7 +83,7 @@ import { MetaData } from "../smufl/smufl";
 import { isPianoMusicXml, loadMusicXml } from "../score/musicxml";
 import { abcToMusicXml } from "../abc/abc2xml";
 import { scoreToJpwabc, scoreToJpwabcWithMeta, type JpwMeta, type JpwRange } from "../score/jpscore";
-import { decodeJpwabc, encodeJpwabc, isTauriRuntime, chooseSaveFile, writeSaveFile, type SaveFileDestination,
+import { decodeJpwabc, encodeJpwabc, isTauriRuntime, chooseSaveFile, writeSaveFile, needsBrowserFileHandoff, type SaveFileDestination,
   isFilePickerCancellation, LocalFileSaveUnavailableError, type BrowserFileHandle } from "./fileio";
 import { DocumentSaveSession, type SaveContent, type SaveResult, type SaveSnapshot } from "./save-session";
 import { isTouchWorkspace } from "../bootstrap/device-mode";
@@ -8257,6 +8258,7 @@ export class App {
     if (!current()) return false;
     const canReplace = async (): Promise<boolean> => current() && await this.confirmDocumentReplacement("导入另一份乐谱");
     let importKind = classifyImportFile(name);
+    if (browserLite && importKind === "recognition") { this.setStatus(recognitionEditionMessage); return false; }
     if (importKind === "midi") {
       try {
         const parsed = parseMidi(bytes);
@@ -9217,6 +9219,7 @@ export class App {
           if (!handle || !current()) return;
           selected = true;
           const file = await handle.getFile();
+          if (browserLite && isRecognitionFile(file.name, file.type)) { this.setStatus(recognitionEditionMessage); return; }
           const buf = isTouchWorkspace()
             ? await (await import("./mobile-import")).readMobileFile(file)
             : new Uint8Array(await file.arrayBuffer());
@@ -9242,6 +9245,7 @@ export class App {
         const file = input.files?.[0];
         if (!file) { input.remove(); return; }
         try {
+          if (browserLite && isRecognitionFile(file.name, file.type)) { this.setStatus(recognitionEditionMessage); return; }
           const buf = isTouchWorkspace()
             ? await (await import("./mobile-import")).readMobileFile(file)
             : new Uint8Array(await file.arrayBuffer());
@@ -9308,6 +9312,7 @@ export class App {
 
   // ---------------- OMR：从图片识别简谱 ----------------
   async openRecognitionFile(source: "files" | "photos" | "camera" = "files"): Promise<void> {
+    if (browserLite) { this.setStatus(recognitionEditionMessage); return; }
     const current = this.beginDocumentRead();
     try {
       const file = await pickRecognitionFile(source);
@@ -9324,6 +9329,7 @@ export class App {
   async recognizeBytes(method: OmrMethod, picked: { bytes: Uint8Array; mime?: string; path?: string | null },
     current = this.beginDocumentRead()): Promise<boolean> {
     if (!current()) return false;
+    if (browserLite) { this.setStatus(recognitionEditionMessage); return false; }
     if (method === "gemini" && !agyAvailable()) {
       this.setStatus("Gemini 识别需要桌面版（Antigravity CLI / agy），浏览器内不可用");
       return false;
@@ -9383,11 +9389,9 @@ export class App {
     const active = this._pendingSaves.get(kind);
     if (active && active.snapshot.key === snapshot.key) return active.task;
     const name = this.saveDocumentName();
-    const mobile = !isTauriRuntime() && isTouchWorkspace()
-      && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker !== "function";
     // Start each distinct copy's picker in its own gesture. Formal revisions share the
     // destination choice, so one failed write cannot consume a later explicit save.
-    const destination = mobile ? null
+    const destination = needsBrowserFileHandoff() ? null
       : establishTarget && active ? active.destination : this.selectSaveDestination(establishTarget, name);
     const preceding = this._writeQueue;
     const task = this.performSave(establishTarget, snapshot, destination, preceding, name);

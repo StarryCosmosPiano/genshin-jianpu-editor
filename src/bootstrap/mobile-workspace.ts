@@ -8,6 +8,7 @@ import { registerTouchScoreSurface, touchScoreSurface } from "./touch-score-brid
 import { wireTouchGestures } from "./touch-gestures";
 import type { TouchPoint } from "./touch-gesture-state";
 import { requestCloseInspector } from "../ui/inspector";
+import { browserLite } from "../common/edition";
 import { keyboardNoteForKey } from "../editor/keyboard-note";
 import { EditorView } from "@codemirror/view";
 import "./mobile-workspace.css";
@@ -473,7 +474,7 @@ export function wireMobileWorkspace(app: App): void {
       ["btn-saveas", "另存为"], ["btn-export", "导出 / 分享"], ["btn-add-slashes", "添加斜杠"]]) content.append(button(label, label, () => existingAction(id)));
     const fileFeatures = app as App & { showMobileDrafts?: () => void | Promise<void>; openRecognitionFile?: (source: "files" | "photos" | "camera") => void | Promise<void> };
     if (fileFeatures.showMobileDrafts) content.append(button("恢复本机草稿", "恢复本机草稿", () => { closeSheet?.(); void fileFeatures.showMobileDrafts?.(); }));
-    if (fileFeatures.openRecognitionFile) for (const [source, label] of [["files", "识别图片 / PDF"], ["photos", "从相册识谱"], ["camera", "拍照识谱"]] as const)
+    if (!browserLite && fileFeatures.openRecognitionFile) for (const [source, label] of [["files", "识别图片 / PDF"], ["photos", "从相册识谱"], ["camera", "拍照识谱"]] as const)
       content.append(button(label, label, () => { closeSheet?.(); void fileFeatures.openRecognitionFile?.(source); }));
     showSheet("文件", content);
   }

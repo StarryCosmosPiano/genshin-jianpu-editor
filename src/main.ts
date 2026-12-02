@@ -1,4 +1,5 @@
 import { setupWorkspaceControls } from "./ui/workspace/setup";
+import { browserLite } from "./common/edition";
 import { MetaData } from "./smufl/smufl";
 import { ensureFontsReady } from "./common/measure";
 import { asset } from "./common/asset";
@@ -58,7 +59,7 @@ async function boot(): Promise<void> {
   };
   win.__app = app;
   win.__mixedPainter = new MixedPainter();
-  win.__omr = import("./omr");
+  if (!browserLite) win.__omr = import("./omr");
   win.__abc2musicxml = import("./abc/abc2xml");
   win.__staffPreviewTest = () => import("./staff-preview/renderer-test-support").then(module => module.staffPreviewTestApi);
 

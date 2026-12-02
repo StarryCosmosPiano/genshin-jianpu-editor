@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { copyPdfjsCodecs } from "./scripts/vite-pdfjs-codecs";
 import { ignoreEditorOutput } from "./scripts/vite-watch";
+import { browserLiteAssets } from "./scripts/vite-browser-lite";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -11,9 +12,11 @@ const host = process.env.TAURI_DEV_HOST;
 const base = process.env.BASE_PATH || "/";
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
-  base,
-  plugins: [copyPdfjsCodecs(), ignoreEditorOutput()],
+export default defineConfig(({ mode }) => ({
+  base: mode === "browser-lite" ? "/" : base,
+  define: { __BROWSER_LITE__: mode === "browser-lite" },
+  plugins: [mode === "browser-lite" ? browserLiteAssets() : copyPdfjsCodecs(), ignoreEditorOutput()],
+  build: mode === "browser-lite" ? { outDir: "artifacts/browser-lite/site", copyPublicDir: false } : {},
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

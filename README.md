@@ -78,8 +78,8 @@ An open-source jianpu editor, MIDI converter, and score typesetter for Genshin m
 [GitHub Releases](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/latest)
 下载对应安装包：
 
-- **Windows x64**：下载名称以 `-setup.exe` 结尾的安装程序。包内包含离线 WebView2
-  安装程序和应用运行资源，安装时无需再下载运行环境。
+- **Windows x64 浏览器轻量版**使用系统默认浏览器（如 Chrome、Edge）在本机打开编辑器。可离线编辑、播放、查看五线谱和导出 PDF。图片和 PDF 识谱请使用完整版。[下载 v0.5.0 轻量安装包](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-setup.exe)
+- **Windows x64 完整版**的文件名以 `_x64-setup.exe` 结尾，含离线 WebView2 安装程序和本地识谱模型。
 - **macOS Apple Silicon**：下载 `.dmg` 文件后拖入“应用程序”。
 
 安装包不包含 SF2 音源。当前发布包未使用商业代码签名证书，首次运行时 Windows
@@ -205,8 +205,8 @@ No Node.js, Rust, or other development tools are required. Open
 [GitHub Releases](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/latest)
 and download the package for your platform:
 
-- **Windows x64:** use the installer ending in `-setup.exe`. It includes the
-  offline WebView2 installer and all application runtime assets.
+- **Windows x64 Browser Lite** opens the editor locally in the system default browser. Editing, playback, staff notation and PDF export work offline. Image and PDF recognition are available in the full edition. [Download the v0.5.0 lightweight installer](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-setup.exe)
+- **Windows x64 full edition** uses the installer ending in `_x64-setup.exe`. It includes the offline WebView2 installer and local recognition models.
 - **macOS Apple Silicon:** download the `.dmg` and drag the app into
   Applications.
 

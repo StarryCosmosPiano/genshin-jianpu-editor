@@ -1,5 +1,22 @@
 # Windows x64 原生构建
 
+## 使用系统浏览器的轻量安装包
+
+在 Windows x64 的 Visual Studio 开发者 PowerShell 中准备 Node.js 22、Rust MSVC 工具链、Windows SDK 和 NSIS 3。若 `makensis.exe` 位于 PATH 之外，可将环境变量 `MAKENSIS` 设为该文件的完整路径。
+
+```powershell
+npm ci
+npm run package:browser-lite
+$setup = Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe'
+./delivery/browser-lite/verify-install.ps1 -Installer $setup.FullName
+```
+
+验收脚本使用尚未安装轻量版的 Windows 账户，测试开始菜单快捷方式、重复启动、服务退出、端口占用和卸载保留用户乐谱。在本机 Chrome 与 Edge 中阻断外部请求，验证编辑和保存、五线谱 PDF 导出及合成琴音暂停。GitHub 的 `Windows Browser Lite` 工作流使用相同的构建和验收入口。
+
+轻量版把前端、字体和内置示例编入本机启动器。启动器仅监听 `127.0.0.1:17863`，通过 Windows 的 HTTP 默认处理程序打开编辑器。识谱模型、WebView2 和 SF2 不随该安装包分发。
+
+## Tauri 完整版
+
 本项目的 Windows 发布包使用 Tauri、Microsoft WebView2 和原生 ONNX Runtime。Windows 专用配置位于 `src-tauri/tauri.windows.conf.json`，会与主配置自动合并；主配置中的字体及 OCR 模型资源继续保留。
 
 ## Windows 上重建

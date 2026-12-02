@@ -88,6 +88,7 @@ export function handoffMobileFile(bytes: Uint8Array | Blob, name: string, mime: 
 }
 
 export function mobileHandoffMessage(result: Exclude<MobileFileHandoff, "cancelled">): string {
-  return result === "shared" ? "文件已交给系统分享；请在所选目标确认保存。本机草稿仍保留。"
-    : "已交给浏览器下载；请在系统下载列表确认文件。本机草稿仍保留。";
+  const message = result === "shared" ? "文件已交给系统分享；请在所选目标确认保存。"
+    : "已交给浏览器下载；请在系统下载列表确认文件。";
+  return isTouchWorkspace() ? message + "本机草稿仍保留。" : message;
 }

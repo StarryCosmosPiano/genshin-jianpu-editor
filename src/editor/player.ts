@@ -7,6 +7,8 @@
 
 import { Soundfont, Soundfont2, type Smplr, type StopFn } from "smplr";
 import { parseSoundfont } from "./soundfonts";
+import { browserLite } from "../common/edition";
+import { localKeyboard } from "./local-keyboard";
 import { Chord, type Note } from "../score/score";
 import {
   buildTimeline,
@@ -155,7 +157,8 @@ export class ScorePlayer {
           }
         }
         if (!bank.instruments.length) {
-          const piano = Soundfont(ctx, { kit: "FluidR3_GM", instrument: "acoustic_grand_piano" });
+          const piano = browserLite ? localKeyboard(ctx)
+            : Soundfont(ctx, { kit: "FluidR3_GM", instrument: "acoustic_grand_piano" });
           bank.instruments.push(piano);
           await piano.ready;
           bank.byPart = [piano];

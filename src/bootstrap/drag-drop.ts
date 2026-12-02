@@ -1,4 +1,5 @@
 import type { App } from "../editor/app";
+import { browserLite, recognitionEditionMessage } from "../common/edition";
 import {
   isMidiFile,
   isRecognitionFile,
@@ -88,6 +89,10 @@ export async function wireDragDrop(
     showFileDropTarget(false);
     const file = files.find((candidate) => isSupportedImportFile(candidate.name, candidate.type));
     if (!file) return;
+    if (browserLite && isRecognitionFile(file.name, file.type)) {
+      app.reportFileStatus(recognitionEditionMessage);
+      return;
+    }
     const current = app.beginDocumentRead();
     if (!(await beforeImport()) || !current()) return;
     try {

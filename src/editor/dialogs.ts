@@ -4,6 +4,7 @@ import { openInspector } from "../ui/inspector";
 import { retainDetailsScroll } from "../ui/details-scroll-retention";
 import { getThemePreference, setThemePreference, type ThemePreference } from "../ui/theme";
 import { openLayoutPreviewPane } from "../ui/layout-preview-pane";
+import { browserLite } from "../common/edition";
 import { showShortcutSettingsDialog } from "../ui/shortcut-settings";
 import { showUnsavedSettingsDialog } from "../ui/app-dialog";
 import { staffBracePathD } from "../layout/brace";
@@ -277,11 +278,11 @@ export function showOptionsDialog(app: App): void {
   playback.className = "soundfont-options";
   playback.open = app.playbackSoundSource === "sf2";
   const playbackSummary = document.createElement("summary");
-  playbackSummary.textContent = "播放音源（SF2）";
+  playbackSummary.textContent = browserLite ? "播放音源" : "播放音源（SF2）";
   const soundSource = document.createElement("select");
   const defaultSourceOption = document.createElement("option");
   defaultSourceOption.value = "default";
-  defaultSourceOption.textContent = "默认音源";
+  defaultSourceOption.textContent = browserLite ? "离线合成琴音" : "默认音源";
   const sf2SourceOption = document.createElement("option");
   sf2SourceOption.value = "sf2";
   sf2SourceOption.textContent = "SF2 音源";
@@ -429,14 +430,15 @@ export function showOptionsDialog(app: App): void {
   };
   playback.addEventListener("toggle", loadCatalogWhenOpen);
   loadCatalogWhenOpen();
-  playback.append(
-    playbackSummary,
-    labeled("播放方式", soundSource),
-    labeled("SF2 文件", soundfontFile),
-    soundfontActions,
-    soundfontStatus,
-    assignmentList,
-  );
+  playback.append(playbackSummary);
+  if (browserLite) {
+    const description = document.createElement("p");
+    description.textContent = "轻量版使用本机合成的琴音播放和试听。";
+    playback.append(description);
+  } else {
+    playback.append(labeled("播放方式", soundSource), labeled("SF2 文件", soundfontFile),
+      soundfontActions, soundfontStatus, assignmentList);
+  }
   body.append(playback);
 
   // 播放混音：各声部音量（0–100%，播放/导出 MIDI 时按此写入 CC7；改后需重新播放）。
