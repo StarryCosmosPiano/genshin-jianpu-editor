@@ -9,6 +9,10 @@ on:
         description: '已有版本的发布标签，例如 yuanqin-v0.5.0'
         type: string
         required: true
+      portable_only:
+        description: '从已发布的轻量安装包补发免安装 ZIP'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,6 +23,7 @@ jobs:
     timeout-minutes: 25
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+      PORTABLE_ONLY: ${{ inputs.portable_only || false }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,6 +33,7 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !inputs.portable_only }}
         with:
           targets: x86_64-pc-windows-msvc
       - name: Verify existing release
@@ -36,9 +42,13 @@ jobs:
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           if ($env:RELEASE_TAG -cne "yuanqin-v$version") { throw 'Release tag does not match the application version.' }
+          $base = "Yuanqin.Editor_${version}_x64-browser-lite"
+          "LITE_SETUP=$base-setup.exe" >> $env:GITHUB_ENV
+          "LITE_ZIP=$base-portable.zip" >> $env:GITHUB_ENV
           gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json tagName
       - run: npm ci
       - name: Build lightweight installer
+        if: ${{ !inputs.portable_only }}
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -52,15 +62,39 @@ jobs:
           $env:MAKENSIS = Join-Path $nsis 'nsis-3.13\makensis.exe'
           npm run package:browser-lite
       - name: Install and test offline in Chrome and Edge
+        if: ${{ !inputs.portable_only }}
         run: |
           $setup = (Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe').FullName
           ./delivery/browser-lite/verify-install.ps1 -Installer $setup -OpenDefaultBrowser
-      - name: Upload verified installer to existing release
+      - name: Fetch verified installer for a ZIP-only release
+        if: inputs.portable_only
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json assets | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -ceq $env:LITE_SETUP }
+          if ($asset.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Missing published lightweight installer or SHA-256.' }
+          New-Item -ItemType Directory -Path artifacts/browser-lite -Force | Out-Null
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:LITE_SETUP --dir artifacts/browser-lite
+          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed.' }
+          $hash = (Get-FileHash -LiteralPath "artifacts/browser-lite/$env:LITE_SETUP").Hash.ToLowerInvariant()
+          if ("sha256:$hash" -cne $asset.digest) { throw 'Downloaded installer digest mismatch.' }
+          "LITE_SETUP_DIGEST=$($asset.digest)" >> $env:GITHUB_ENV
+      - name: Package portable ZIP from the installer payload
+        run: npm run package:browser-lite:zip
+      - name: Extract ZIP and launch without installation
+        run: ./delivery/browser-lite/verify-install.ps1 -PortableZip "artifacts/browser-lite/$env:LITE_ZIP" -OpenDefaultBrowser
+      - name: Upload verified packages to existing release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $releaseCommit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" --jq .sha
           if ($releaseCommit -ne (git rev-parse HEAD)) { throw 'Release tag changed during the build.' }
-          $setup = (Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe').FullName
-          Get-FileHash -LiteralPath $setup
-          gh release upload $env:RELEASE_TAG $setup --repo $env:GITHUB_REPOSITORY --clobber
+          $files = @("artifacts/browser-lite/$env:LITE_ZIP")
+          if ($env:PORTABLE_ONLY -ne 'false') {
+            $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json assets | ConvertFrom-Json
+            $setup = $release.assets | Where-Object { $_.name -ceq $env:LITE_SETUP }
+            if (-not $env:LITE_SETUP_DIGEST -or $setup.digest -cne $env:LITE_SETUP_DIGEST) { throw 'Published installer changed during ZIP verification.' }
+          } else { $files += "artifacts/browser-lite/$env:LITE_SETUP" }
+          Get-FileHash -LiteralPath $files
+          gh release upload $env:RELEASE_TAG @files --repo $env:GITHUB_REPOSITORY --clobber

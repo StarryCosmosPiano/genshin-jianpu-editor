@@ -30,6 +30,7 @@
     "build": "tsc && vite build",
     "build:browser-lite": "tsc && vite build --mode browser-lite",
     "package:browser-lite": "npm run build:browser-lite && node delivery/browser-lite/package.mjs",
+    "package:browser-lite:zip": "node delivery/browser-lite/package-zip.mjs",
     "check:horizontal": "esbuild horizontal-check.ts --bundle --platform=node --format=esm --outfile=dist/horizontal-check.mjs && node dist/horizontal-check.mjs",
     "check:numbered:horizontal-fit": "node numbered-horizontal-fit-check.mjs",
     "check:triplet:cross-bar-tail": "esbuild triplet-cross-bar-tail-check.ts --bundle --platform=node --format=esm --outfile=artifacts/checks/triplet-cross-bar-tail-check.mjs && node artifacts/checks/triplet-cross-bar-tail-check.mjs",

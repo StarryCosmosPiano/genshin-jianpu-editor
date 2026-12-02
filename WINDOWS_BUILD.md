@@ -1,6 +1,6 @@
 # Windows x64 原生构建
 
-## 使用系统浏览器的轻量安装包
+## 使用系统浏览器的轻量安装包和免安装 ZIP
 
 在 Windows x64 的 Visual Studio 开发者 PowerShell 中准备 Node.js 22、Rust MSVC 工具链、Windows SDK 和 NSIS 3。若 `makensis.exe` 位于 PATH 之外，可将环境变量 `MAKENSIS` 设为该文件的完整路径。
 
@@ -9,9 +9,14 @@ npm ci
 npm run package:browser-lite
 $setup = Get-Item 'artifacts/browser-lite/*-browser-lite-setup.exe'
 ./delivery/browser-lite/verify-install.ps1 -Installer $setup.FullName
+npm run package:browser-lite:zip
+$zip = Get-Item 'artifacts/browser-lite/*-browser-lite-portable.zip'
+./delivery/browser-lite/verify-install.ps1 -PortableZip $zip.FullName
 ```
 
 验收脚本使用尚未安装轻量版的 Windows 账户，测试开始菜单快捷方式、重复启动、服务退出、端口占用和卸载保留用户乐谱。在本机 Chrome 与 Edge 中阻断外部请求，验证编辑和保存、五线谱 PDF 导出及合成琴音暂停。GitHub 的 `Windows Browser Lite` 工作流使用相同的构建和验收入口。
+
+制作 ZIP 需要 7-Zip。已有同版本轻量安装包时，可在 `npm ci` 后直接执行 `npm run package:browser-lite:zip -- "<安装包路径>"`。打包脚本读取安装包内的启动器和许可，在 ZIP 根目录附上使用说明。ZIP 验收会在带空格和中文的临时目录解压，直接启动、验证断网操作并退出。
 
 轻量版把前端、字体和内置示例编入本机启动器。启动器仅监听 `127.0.0.1:17863`，通过 Windows 的 HTTP 默认处理程序打开编辑器。识谱模型、WebView2 和 SF2 不随该安装包分发。
 
