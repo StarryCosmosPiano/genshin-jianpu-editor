@@ -880,9 +880,7 @@ check(createdTriplet.chords[0].notes.every((note) => note.tupletBegin && note.tu
   "triplet begin/end markers should cover all chord tones");
 check(createdTriplet.chords.every((chord) => chord.ornaments.length === 0),
   "creating a real triplet retained an incompatible mordent or trill");
-// An augmentation dot belongs to the binary source value, not to the
-// triplet's written member. Creating over dotted eighth/quarter values first
-// removes the dot and uses the corresponding undotted container span.
+// The selected dotted value is the complete span D. Its three members each occupy D/3.
 const dottedTripletScore = new Score();
 dottedTripletScore.parts.push(new Part());
 const dottedMeasure = restMeasure(dottedTripletScore);
@@ -904,12 +902,11 @@ const dottedTriplet = createInputTriplet(
 const dottedMembers = dottedTriplet.chords.filter((chord) => chord.notes.some((note) => note.tuplet));
 check(dottedTriplet.changed
   && dottedMembers.length === 3
-  && dottedMembers.every((chord) => chord.duration?.equals(new Fraction(1, 6)))
-  && dottedMembers[0]?.dot === 0
+  && dottedMembers.every((chord) => chord.duration?.equals(new Fraction(1, 4)) && chord.dot === 1)
   && dottedMeasure.entries.some((entry) => entry instanceof Chord && entry.rest
-    && entry.position.equals(new Fraction(1, 2))
-    && entry.duration?.equals(new Fraction(1, 2))),
-"creating a triplet from a dotted eighth should undot the source and release the remaining quarter space");
+    && entry.position.equals(new Fraction(3, 4))
+    && entry.duration?.equals(new Fraction(1, 4))),
+"the three dotted sixteenths should occupy the full dotted eighth");
 const dottedQuarterScore = new Score();
 dottedQuarterScore.parts.push(new Part());
 const dottedQuarterMeasure = restMeasure(dottedQuarterScore);
@@ -931,12 +928,11 @@ const dottedQuarterTriplet = createInputTriplet(
 const dottedQuarterMembers = dottedQuarterTriplet.chords.filter((chord) => chord.notes.some((note) => note.tuplet));
 check(dottedQuarterTriplet.changed
   && dottedQuarterMembers.length === 3
-  && dottedQuarterMembers.every((chord) => chord.duration?.equals(new Fraction(1, 3)))
-  && dottedQuarterMembers[0]?.dot === 0
+  && dottedQuarterMembers.every((chord) => chord.duration?.equals(new Fraction(1, 2)) && chord.dot === 1)
     && dottedQuarterMeasure.entries.some((entry) => entry instanceof Chord && entry.rest
-    && entry.position.equals(new Fraction(1))
-    && entry.duration?.compareTo(new Fraction(0)) === 1),
-"creating a triplet from a dotted quarter should use an undotted quarter container of total span one");
+    && entry.position.equals(new Fraction(3, 2))
+    && entry.duration?.equals(new Fraction(1, 2))),
+"the three dotted eighths should occupy the full dotted quarter");
 const createdTupletMark = createdTriplet.chords[0].notes[0].tuplet!;
 check(createdTupletMark.scope === "voice"
   && createdTupletMark.partIndex === 0

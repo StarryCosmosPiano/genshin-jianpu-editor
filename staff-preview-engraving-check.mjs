@@ -153,6 +153,7 @@ try {
     const instrumentBounds = [...rendered.svg.querySelectorAll('[data-staff-prose="instrument"]')].map(pageBox);
     const beamCount = rendered.svg.querySelectorAll('g.vf-beam').length;
     const systems = [...rendered.svg.children].filter(node => node.tagName.toLowerCase() === 'g');
+    const firstStaveLeft = Math.min(...[...systems[0].querySelectorAll('g.vf-stave path')].map(path => pageBox(path).left));
     const adjacentClearance = systems.slice(0, -1).map((system, index) => {
       const arcs = [...system.querySelectorAll('[data-staff-arc]')];
       const nextHeads = [...systems[index + 1].querySelectorAll('[data-staff-hit]')];
@@ -184,7 +185,7 @@ try {
       arcs, inkCount: inks.length, tapered, prose, systems: systems.length, density,
       collisions, hardwareCollisions, proseCollisions,
       badEndpoints, outOfPageArcs,
-      instrumentBounds, beamCount, continuationVisible, adjacentClearance,
+      instrumentBounds, firstStaveLeft, beamCount, continuationVisible, adjacentClearance,
       viewBox: rendered.svg.getAttribute('viewBox') };
   });
   console.log(JSON.stringify({ arcs: report.arcs.length, tapered: report.tapered,
@@ -204,8 +205,8 @@ try {
   const splitArcs = report.arcs.filter(arc => report.arcs.some(other => other !== arc && other.from === arc.from && other.to === arc.to));
   assert(splitArcs.length >= 2 && new Set(splitArcs.map(arc => arc.direction)).size === 1,
     "cross-system tie changed direction after the line break");
-  assert(report.prose.filter(text => text.size >= 12 && text.parent && !text.text.includes("=")).length >= 4,
-    "long instrument name was not wrapped in readable page-size text");
+  assert(report.prose.some(text => text.size >= 12 && text.parent && text.text === "超长中文小提琴第一声部"),
+    "long instrument name did not fit on one readable line");
   assert(report.prose.some(text => text.text.includes("=") && text.size >= 13 && text.parent));
   assert.equal(report.collisions.length, 0, "an arc crossed another notehead");
   assert.equal(report.hardwareCollisions.length, 0, "an arc crossed a stem or beam");
@@ -213,7 +214,7 @@ try {
   assert.equal(report.badEndpoints.length, 0, "an arc endpoint entered a notehead");
   assert.equal(report.outOfPageArcs.length, 0, "a high leap sent an arc off the A4 page");
   assert(report.adjacentClearance.every(clearance => clearance > 10), "an arc entered the following system");
-  assert(report.instrumentBounds.every(box => box.left >= 0 && box.right < 64), "long instrument name crossed the clef or page edge");
+  assert(report.instrumentBounds.every(box => box.left >= 0 && box.right < report.firstStaveLeft), "long instrument name crossed the first stave or page edge");
   assert(report.beamCount > 0, "fixture did not include beamed notes");
   assert(report.continuationVisible, "transparent continuation lost its visible tied note");
   assert(report.density.compactFirstSystemBars > report.density.normalFirstSystemBars,

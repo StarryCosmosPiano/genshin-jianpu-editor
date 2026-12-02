@@ -1,3 +1,5 @@
+import { INPUT_TUPLET_COUNTS } from "../score/score";
+import { tupletLabel } from "../editor/score-commands";
 import type { App } from "../editor/app";
 import type { NoteTimingDivision } from "../score/note-timing";
 import type { ScoreCommand, ScoreMarkKind, ScoreSelectionMode, ScoreSurface, ScoreTouchCandidate } from "../editor/score-commands";
@@ -379,8 +381,12 @@ export function wireMobileWorkspace(app: App): void {
 
   const marks = panels.get("marks")!;
   const markGrid = element("div", "mobile-mark-grid");
+  for (const count of INPUT_TUPLET_COUNTS) {
+    const label = tupletLabel[count];
+    markGrid.append(commandButton(label, `添加${label}`, { type: "add-mark", kind: "triplet", count }));
+  }
   for (const [kind, label] of [
-    ["triplet", "三连音"], ["slur", "连音线"], ["grace", "倚音"], ["fermata", "延长记号"],
+    ["slur", "连音线"], ["grace", "倚音"], ["fermata", "延长记号"],
     ["upper-mordent", "上波音"], ["lower-mordent", "下波音"], ["trill", "颤音"], ["arpeggio", "琶音"],
     ["cross-arpeggio", "跨行琶音"], ["tempo", "速度"], ["accel", "渐快"], ["rit", "渐慢"],
     ["key", "调号"], ["meter", "拍号"], ["text", "文字"],

@@ -25,12 +25,13 @@ export function preserveUnchangedSlashGroups(
   let changed = false;
   sourceRows.forEach((sourceIndex, row) => {
     const targetIndex = rewrittenRows[row];
+    if (sourceLines[sourceIndex] === rewrittenLines[targetIndex]) return;
     const before = sourceLines[sourceIndex].split("/");
     const after = rewrittenLines[targetIndex].split("/");
     if (before.length !== after.length) return;
     for (let group = 0; group < before.length; group++) {
-      if (normalizedDelimiters(before[group], options) !== normalizedDelimiters(after[group], options)) continue;
       if (before[group] === after[group]) continue;
+      if (normalizedDelimiters(before[group], options) !== normalizedDelimiters(after[group], options)) continue;
       after[group] = before[group];
       changed = true;
     }

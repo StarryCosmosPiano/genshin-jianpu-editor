@@ -1,0 +1,97 @@
+/* ==========================================================================
+   touch workspace (phone / tablet). The original builds these bars in
+   JS. These controls use the same palette as the desktop workspace.
+   ========================================================================== */
+
+html:root .mobile-workspace-bar,
+html:root .mobile-mode-bar,
+html:root .mobile-preview-actions,
+html:root .mobile-command-dock { background: var(--o-surface); border-color: var(--o-line); }
+
+html:root :is(.mobile-workspace-bar, .mobile-mode-bar, .mobile-command-dock, .mobile-preview-actions, .mobile-sheet) button {
+  border-color: var(--o-line);
+  border-radius: 12px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font-family: var(--o-font-ui);
+  font-weight: 550;
+}
+html:root .mobile-workspace-bar > button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--o-ink-2);
+}
+html:root .mobile-workspace-bar #mobile-play {
+  flex-basis: 48px;
+  border-radius: 99px;
+  background: var(--o-gold);
+  color: var(--o-gold-ink);
+}
+html:root .mobile-document-name { font: 600 14px/1.3 var(--o-font-ui); }
+
+html:root .mobile-mode-group {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--o-line);
+  border-radius: 14px;
+  background: var(--o-surface-2);
+}
+html:root .mobile-mode-group button { border: 0; background: transparent; color: var(--o-muted); }
+html:root .mobile-mode-group button[aria-pressed="true"] {
+  background: var(--o-surface);
+  color: var(--o-purple-ink);
+  box-shadow: var(--o-shadow-1), inset 0 0 0 1px var(--o-line);
+}
+html:root .mobile-mode-group button[data-mobile-mode="input"][aria-pressed="true"] {
+  background: var(--o-purple);
+  color: var(--o-on-purple);
+  box-shadow: none;
+}
+html:root .mobile-surface-select { border-color: var(--o-line-2); border-radius: 12px; }
+
+html:root .mobile-command-dock {
+  border-top: 1px solid var(--o-line);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -10px 30px -18px rgb(38 20 58 / 0.35);
+}
+html:root .mobile-dock-tabs button { border: 0; background: transparent; color: var(--o-muted); }
+html:root .mobile-dock-tabs button[aria-selected="true"] { background: var(--o-purple-wash); color: var(--o-purple-ink); }
+html:root .mobile-number-keyboard .mobile-degree-key,
+html:root .mobile-lyre-keyboard button,
+html:root .mobile-letter-keyboard button {
+  border: 1px solid var(--o-line);
+  border-bottom-width: 2px;
+  background: var(--o-surface-2);
+  color: var(--o-ink);
+  font-family: var(--o-font-ui);
+}
+html:root .mobile-lyre-keyboard [data-octave="1"] { color: var(--o-purple-ink); }
+html:root .mobile-command-dock button[aria-pressed="true"],
+html:root .mobile-selection-tools button[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--o-purple);
+  color: var(--o-on-purple);
+}
+html:root .mobile-command-dock button:active:not(:disabled),
+html:root .mobile-sheet button:active:not(:disabled) { background: var(--o-purple-wash); border-color: var(--o-purple-line); }
+html:root .mobile-enter-input,
+html:root .mobile-start-input {
+  border-color: transparent !important;
+  background: var(--o-gold) !important;
+  color: var(--o-gold-ink) !important;
+  font-weight: 650;
+}
+
+html:root .mobile-sheet-layer { background: var(--o-scrim); backdrop-filter: blur(2px); }
+html:root .mobile-sheet {
+  border-color: var(--o-line);
+  border-radius: 22px 22px 0 0;
+  background: var(--o-surface);
+  box-shadow: var(--o-shadow-3);
+}
+html:root[data-workspace-mode="desktop"] .mobile-sheet { border-radius: var(--o-r-xl); }
+html:root .mobile-sheet-header { min-height: 54px; border-color: var(--o-line); }
+html:root .mobile-sheet-header h2 { font: 650 17px/1.3 var(--o-font-ui); }
+
+/* The touch layout hides the desktop status bar; keep the start page usable at phone width. */
+html:root:is([data-workspace-mode="phone"], [data-workspace-mode="tablet"]) #score-pane .score-page-wrap { box-shadow: var(--o-paper-shadow); }

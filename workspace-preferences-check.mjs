@@ -113,9 +113,10 @@ try {
   assert.equal(preferences.connected, false, "barlines changed without using their setting");
   assert.match((await page.locator("#workspace-position").textContent()) ?? "", /1\.75 拍/,
     "workspace status did not refresh its beat display");
-  await page.locator("#btn-options").click();
-  await page.locator(".modal-box").getByRole("checkbox", { name: "连接跨行小节线" }).check();
-  await page.locator(".modal-box").getByRole("button", { name: "确定" }).click();
+  await page.locator("#btn-layout-style").click();
+  await page.getByRole("tab", { name: "线条", exact: true }).click();
+  await page.locator("#inspector-pane").getByRole("checkbox", { name: /连接跨行小节线/ }).check();
+  await page.locator("#inspector-pane .inspector-close").click();
   assert.equal(await page.evaluate(() => window.__app.engravingStyle.connectBarlines), true,
     "connected barlines setting did not apply");
   await page.reload({ waitUntil: "networkidle" });

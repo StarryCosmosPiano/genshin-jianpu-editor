@@ -121,7 +121,11 @@ try {
   await page.evaluate(() => {
     const app = window.__app; app._player = { state: "stopped", stop() { this.state = "stopped"; app.onPlayChord(null, 0); app.onPlayState("stopped"); }, stopAudition() {}, async audition() {} };
     const pane = document.getElementById("staff-pane"); pane.scrollTop = 0;
+    // Both panes virtualize long scores. Measure same-page callbacks after
+    // scrolling both back from the preceding edit near the end of the piece.
+    app.scorePane.scrollTo({ top: 0, behavior: "instant" });
   });
+  await page.waitForFunction(() => window.__app.pageEls[0].firstElementChild && !window.__app.pageEls.at(-1).firstElementChild);
   await page.waitForTimeout(50);
   const hit = page.locator("#staff-pages [data-staff-ref]").first(); await hit.scrollIntoViewIfNeeded();
   await page.evaluate(() => { window.__staffStableSvgs = [...document.querySelectorAll("#staff-pages svg")]; });

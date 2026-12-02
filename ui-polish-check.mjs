@@ -70,9 +70,12 @@ async function assertReadable(page, selector, state, label) {
 }
 
 async function assertThemeColor(page, selector, kind, label) {
-  const sample = await page.locator(selector).evaluate((element, kind) => {
+  const sample = await page.locator(selector).evaluate(async (element, kind) => {
     const style = getComputedStyle(element);
-    const token = kind === "gold-hover" ? "--gold-hover" : kind === "gold" ? "--gold" : "--purple";
+    // Sample the final design token after the hover or selection transition.
+    await Promise.all(element.getAnimations().filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished.catch(() => {})));
+    const token = "--o-" + kind;
     return { actual: style.backgroundColor, expected: getComputedStyle(document.documentElement).getPropertyValue(token).trim() };
   }, kind);
   const expected = await page.evaluate((value) => {
@@ -157,7 +160,7 @@ async function checkTheme(page, theme) {
   assert.equal(selectionColors.note, selectionColors.expectedScore, `${theme}: selected note must be light purple`);
   assert.ok(selectionColors.source?.includes(selectionColors.expected), `${theme}: linked text selection must be gold`);
   if (selectionColors.cursor) assert.equal(selectionColors.cursor, selectionColors.expectedCaret, `${theme}: text caret must be gold`);
-  for (const [selector, label, kind] of [["#btn-select-mode", "selection mode", "purple"], ["#btn-input-mode", "input mode", "gold"]]) {
+  for (const [selector, label, kind] of [["#btn-select-mode", "selection mode", "surface"], ["#btn-input-mode", "input mode", "purple"]]) {
     if (label === "input mode") await page.locator(selector).click();
     if (label === "input mode") {
       assert.equal(await page.locator(".score-input-triangle").first().evaluate((el) => getComputedStyle(el).fill),
@@ -166,10 +169,8 @@ async function checkTheme(page, theme) {
     await page.mouse.move(1, 900);
     await assertThemeColor(page, selector, kind, `${theme} ${label}`);
     for (const state of ["normal", "hover", "focus"]) await assertReadable(page, selector, state, `${theme} ${label}`);
-    if (kind === "gold") {
-      await page.locator(selector).hover();
-      await assertThemeColor(page, selector, "gold-hover", `${theme} ${label} hover`);
-    }
+    await page.locator(selector).hover();
+    await assertThemeColor(page, selector, kind, `${theme} ${label} hover`);
   }
   const rest = page.locator('#score-input-keypad [data-input-degree="0"]');
   assert.equal((await rest.textContent()).trim(), "0", `${theme}: rest key must display only 0`);
@@ -179,7 +180,7 @@ async function checkTheme(page, theme) {
     await page.locator(selector).click();
     assert.equal(await page.locator(selector).getAttribute("aria-pressed"), "true", `${theme} ${label}: choice did not activate`);
     await page.mouse.move(1, 900);
-    await assertThemeColor(page, selector, "purple", `${theme} ${label}`);
+    await assertThemeColor(page, selector, "surface", `${theme} ${label}`);
     for (const state of ["normal", "hover", "focus"]) await assertReadable(page, selector, state, `${theme} ${label}`);
   }
 
@@ -190,10 +191,10 @@ async function checkTheme(page, theme) {
     await button.click();
     assert.equal(await button.getAttribute("aria-pressed"), "true", `${theme} ${label}: toggle did not activate`);
     await page.mouse.move(1, 900);
-    await assertThemeColor(page, selector, "gold", `${theme} ${label}`);
+    await assertThemeColor(page, selector, "gold-soft", `${theme} ${label}`);
     for (const state of ["normal", "hover", "focus"]) await assertReadable(page, selector, state, `${theme} ${label}`);
     await button.hover();
-    await assertThemeColor(page, selector, "gold-hover", `${theme} ${label} hover`);
+    await assertThemeColor(page, selector, "gold-soft", `${theme} ${label} hover`);
   }
 
   assert.equal(await page.locator("#code-workspace").isVisible(), true, `${theme}: source should start expanded`);
@@ -201,10 +202,10 @@ async function checkTheme(page, theme) {
   await lock.click();
   assert.equal(await lock.getAttribute("aria-pressed"), "true", `${theme}: preview lock did not activate`);
   await page.mouse.move(1, 900);
-  await assertThemeColor(page, "#btn-preview-lock", "gold", `${theme} preview lock`);
+  await assertThemeColor(page, "#btn-preview-lock", "gold-soft", `${theme} preview lock`);
   for (const state of ["normal", "hover", "focus"]) await assertReadable(page, "#btn-preview-lock", state, `${theme} preview lock`);
   await lock.hover();
-  await assertThemeColor(page, "#btn-preview-lock", "gold-hover", `${theme} preview lock hover`);
+  await assertThemeColor(page, "#btn-preview-lock", "gold-soft", `${theme} preview lock hover`);
   await page.locator("#btn-layout-style").click();
   const pane = page.locator("#inspector-pane");
   assert.equal(await pane.isVisible(), true, `${theme}: engraving inspector did not open`);

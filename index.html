@@ -7,7 +7,18 @@
     <!-- 跨源隔离垫片：GitHub Pages 无法设响应头，用 SW 客户端补 COOP/COEP 以启用 SharedArrayBuffer
          （onnxruntime-web wasm 多线程，OMR 识别 ~2x）。相对路径以适配子路径部署；Tauri/dev 已原生发头
          → 页面已隔离 → 脚本自动跳过。首次访问会自动多刷新一次。 -->
-    <script src="coi-serviceworker.js"></script>
+    <script src="%BASE_URL%coi-serviceworker.js"></script>
+
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var pref = "system";
+        try { pref = localStorage.getItem("jpeditor.ui.theme") || "system"; } catch (e) {}
+        var dark = pref === "dark" || (pref !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.theme = dark ? "dark" : "light";
+        root.style.colorScheme = root.dataset.theme;
+      })();
+    </script>
 
     <title>原琴助手编辑器 — 简谱、键盘谱与 MIDI 转谱</title>
     <meta
@@ -52,6 +63,7 @@
     <link rel="icon" type="image/x-icon" href="%BASE_URL%favicon.ico" />
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/ui/workspace/styles/index.css" />
 
     <!-- 结构化数据：软件应用 + 常见问答（GEO/AI 引擎友好） -->
     <script type="application/ld+json">
@@ -147,62 +159,72 @@
     <div id="app">
       <header id="app-header">
         <div class="brand" aria-label="原琴助手编辑器">
-          <span class="brand-mark" aria-hidden="true"><img src="%BASE_URL%yuanqin-logo.png" width="32" height="32" alt="" /></span>
+          <span class="brand-mark" aria-hidden="true"><img src="%BASE_URL%yuanqin-logo.png" width="30" height="30" alt="" /></span>
           <span class="brand-name">原琴助手编辑器</span>
         </div>
+
         <div class="document-identity" aria-live="polite">
           <span id="workspace-document-name">未命名乐谱</span>
           <span id="workspace-document-format"></span>
         </div>
+
         <div class="header-actions">
-          <div class="header-menu-wrap">
-            <button id="btn-file-menu" type="button" aria-haspopup="menu" aria-controls="file-menu" aria-expanded="false"><span aria-hidden="true">☷</span><span>文件</span></button>
-            <div id="file-menu" class="header-menu" role="menu" aria-label="文件" hidden>
-              <button id="btn-create" class="header-menu-item" type="button" role="menuitem">新建乐谱</button>
-              <button id="btn-open" class="header-menu-item" type="button" role="menuitem">打开文件</button>
-              <button id="btn-import" class="header-menu-item" type="button" role="menuitem">导入乐谱</button>
-              <button id="btn-add-slashes" class="header-menu-item" type="button" role="menuitem">添加斜杠…</button>
-              <button id="btn-saveas" class="header-menu-item" type="button" role="menuitem">另存为</button>
-              <button id="btn-backup-history" class="header-menu-item" type="button" role="menuitem">恢复历史…</button>
-              <div class="header-menu-separator" role="separator"></div>
-              <button id="btn-mixed" class="header-menu-item" type="button" role="menuitem" disabled>混排</button>
-              <button id="btn-recognize" class="header-menu-item" type="button" role="menuitem" disabled>识图</button>
-              <label class="header-menu-label" for="sel-recog-view">识别视图</label>
-              <select id="sel-recog-view" title="识别视图" hidden>
-                <option value="floating">附近浮窗</option>
-                <option value="inplace">原位叠加</option>
-                <option value="original">仅原图</option>
-              </select>
-              <button id="btn-phrase" class="header-menu-item" type="button" role="menuitem" disabled>乐句排版</button>
+          <div class="o-group" role="group" aria-label="文件">
+            <div class="header-menu-wrap">
+              <button id="btn-file-menu" class="o-has-icon" type="button" aria-haspopup="menu" aria-controls="file-menu" aria-expanded="false"><span class="o-ic" aria-hidden="true"></span><span>文件</span></button>
+              <div id="file-menu" class="header-menu" role="menu" aria-label="文件" hidden>
+                <button id="btn-create" class="header-menu-item" type="button" role="menuitem">新建乐谱</button>
+                <button id="btn-open" class="header-menu-item" type="button" role="menuitem">打开文件</button>
+                <button id="btn-import" class="header-menu-item" type="button" role="menuitem">导入乐谱</button>
+                <button id="btn-add-slashes" class="header-menu-item" type="button" role="menuitem">添加斜杠…</button>
+                <button id="btn-saveas" class="header-menu-item" type="button" role="menuitem">另存为</button>
+                <button id="btn-backup-history" class="header-menu-item" type="button" role="menuitem">恢复历史…</button>
+                <div class="header-menu-separator" role="separator"></div>
+                <button id="btn-mixed" class="header-menu-item" type="button" role="menuitem" disabled>混排</button>
+                <button id="btn-recognize" class="header-menu-item" type="button" role="menuitem" disabled>识图</button>
+                <label class="header-menu-label" for="sel-recog-view">识别视图</label>
+                <select id="sel-recog-view" title="识别视图" hidden>
+                  <option value="floating">附近浮窗</option>
+                  <option value="inplace">原位叠加</option>
+                  <option value="original">仅原图</option>
+                </select>
+                <button id="btn-phrase" class="header-menu-item" type="button" role="menuitem" disabled>乐句排版</button>
+              </div>
             </div>
+            <button id="btn-save" class="o-has-icon" type="button" aria-label="保存" title="保存（Ctrl S）"><span class="o-ic" aria-hidden="true"></span><span>保存</span></button>
+            <button id="btn-export" class="o-has-icon" type="button" aria-label="导出" title="导出 PDF、图片、MIDI、文本谱等"><span class="o-ic" aria-hidden="true"></span><span>导出</span></button>
           </div>
-          <button id="btn-save" type="button" aria-label="保存"><span aria-hidden="true">▣</span><span>保存</span></button>
-          <button id="btn-export" type="button" aria-label="导出"><span aria-hidden="true">↗</span><span>导出</span></button>
-          <button id="btn-midi-input" type="button" aria-label="连接 MIDI 输入设备" aria-pressed="false" title="连接 MIDI 键盘或其他 MIDI 输入设备"><span aria-hidden="true">♪</span><span>MIDI</span></button>
-          <button id="btn-score-settings" type="button" aria-label="乐谱设置" data-inspector-trigger="score" aria-controls="inspector-pane" aria-expanded="false" title="当前乐谱设置"><span aria-hidden="true">♭</span><span>乐谱</span></button>
-          <button id="btn-layout-style" type="button" aria-label="排版设置" data-inspector-trigger="layout" aria-controls="inspector-pane" aria-expanded="false" title="简谱排版设置"><span aria-hidden="true">▤</span><span>排版</span></button>
-          <div id="staff-view-toolbar">
-            <label for="staff-view-select">视图</label>
-            <select id="staff-view-select" aria-label="乐谱视图"><option value="jianpu">简谱</option><option value="staff">五线谱</option><option value="compare">对照</option></select>
-            <span id="staff-view-reason" role="status"></span>
+
+          <div class="o-group" role="group" aria-label="乐谱与排版">
+            <button id="btn-score-settings" class="o-has-icon" type="button" aria-label="乐谱设置" data-inspector-trigger="score" aria-controls="inspector-pane" aria-expanded="false" title="标题、调号、拍号与速度"><span class="o-ic" aria-hidden="true"></span><span>乐谱</span></button>
+            <button id="btn-layout-style" class="o-has-icon" type="button" aria-label="排版设置" data-inspector-trigger="layout" aria-controls="inspector-pane" aria-expanded="false" title="纸张、字号与谱行排版"><span class="o-ic" aria-hidden="true"></span><span>排版</span></button>
+            <button id="btn-midi-input" class="o-has-icon" type="button" aria-label="连接 MIDI 输入设备" aria-pressed="false" title="连接 MIDI 键盘或其他 MIDI 输入设备"><span class="o-ic" aria-hidden="true"></span><span>MIDI</span></button>
           </div>
-          <button id="btn-workspace-mode" type="button" aria-label="工作区模式" title="切换手机、平板或桌面工作区"><span aria-hidden="true">▣</span><span>工作区</span></button>
-          <button id="btn-options" type="button" aria-label="设置" title="应用设置"><span aria-hidden="true">⚙</span><span>设置</span></button>
-          <button id="btn-help" type="button" aria-label="帮助" title="帮助与记谱法"><span aria-hidden="true">?</span><span>帮助</span></button>
+
+          <button id="btn-command-palette" class="o-search" type="button" aria-label="搜索命令" aria-keyshortcuts="Control+K" title="搜索全部命令（Ctrl K）">
+            <span class="o-ic" aria-hidden="true"></span><span class="o-search__label">搜索命令</span><kbd>Ctrl K</kbd>
+          </button>
+
+          <div class="o-group o-group--app" role="group" aria-label="应用">
+            <button id="btn-theme-toggle" class="o-has-icon o-icon-only" type="button" aria-label="切换深色外观" title="切换深浅外观"><span class="o-ic" aria-hidden="true"></span><span>外观</span></button>
+            <button id="btn-workspace-mode" class="o-has-icon o-icon-only" type="button" aria-label="工作区模式" title="切换手机、平板或桌面工作区"><span class="o-ic" aria-hidden="true"></span><span>工作区</span></button>
+            <button id="btn-options" class="o-has-icon o-icon-only" type="button" aria-label="设置" title="设置"><span class="o-ic" aria-hidden="true"></span><span>设置</span></button>
+            <button id="btn-help" class="o-has-icon o-icon-only" type="button" aria-label="帮助" title="帮助与记谱法"><span class="o-ic" aria-hidden="true"></span><span>帮助</span></button>
+          </div>
         </div>
       </header>
 
       <div id="toolbar" role="toolbar" aria-label="乐谱编辑工具">
         <div class="toolbar-mode-group" role="group" aria-label="编辑模式">
-          <button id="btn-select-mode" type="button" aria-label="选择" aria-pressed="true"><span aria-hidden="true">⌖</span><span>选择</span></button>
-          <button id="btn-input-mode" type="button" aria-label="打谱" aria-pressed="false"><span aria-hidden="true">✎</span><span>打谱</span></button>
+          <button id="btn-select-mode" class="o-has-icon" type="button" aria-label="选择" aria-pressed="true" title="选择音符（Esc）"><span class="o-ic" aria-hidden="true"></span><span>选择</span></button>
+          <button id="btn-input-mode" class="o-has-icon" type="button" aria-label="打谱" aria-pressed="false" title="在谱面上打谱（N）"><span class="o-ic" aria-hidden="true"></span><span>打谱</span></button>
         </div>
-        <button id="btn-chord-mode" type="button" aria-label="和弦模式" aria-pressed="false" title="和弦模式：保留当前音符，继续添加和弦音"><span aria-hidden="true">＋</span><span>和弦</span></button>
+        <button id="btn-chord-mode" class="o-has-icon" type="button" aria-label="和弦模式" aria-pressed="false" title="和弦模式：保留当前音符，继续添加和弦音"><span class="o-ic" aria-hidden="true"></span><span>和弦</span></button>
         <span class="sep" aria-hidden="true"></span>
-        <button id="btn-undo" type="button" title="撤销"><span aria-hidden="true">↶</span><span>撤销</span></button>
-        <button id="btn-redo" type="button" title="重做"><span aria-hidden="true">↷</span><span>重做</span></button>
+        <button id="btn-undo" class="o-has-icon o-icon-only" type="button" aria-label="撤销" title="撤销（Ctrl Z）"><span class="o-ic" aria-hidden="true"></span><span>撤销</span></button>
+        <button id="btn-redo" class="o-has-icon o-icon-only" type="button" aria-label="重做" title="重做（Ctrl Shift Z）"><span class="o-ic" aria-hidden="true"></span><span>重做</span></button>
         <span class="sep" aria-hidden="true"></span>
-        <button id="btn-play" type="button" aria-label="播放"><span aria-hidden="true">▶</span><span>播放</span></button>
+        <button id="btn-play" class="o-has-icon" type="button" aria-label="播放"><span class="o-ic" aria-hidden="true">▶</span><span>播放</span></button>
         <span class="sep" aria-hidden="true"></span>
         <div id="rhythm-grid-control" data-toolbar-mode="grid" role="group" aria-label="节奏刻度与书写时值">
           <div class="rhythm-group" data-rhythm-mode="grid" role="group" aria-label="光标与移动刻度">
@@ -234,13 +256,27 @@
             <button id="input-duration-dot-toggle" type="button" data-dot-mode="duration" aria-label="书写附点" aria-pressed="false" title="书写附点">附点</button>
           </div>
         </div>
+
+        <span class="o-toolbar-spacer" aria-hidden="true"></span>
+
+        <div id="score-view-switch" class="o-segmented" role="radiogroup" aria-label="乐谱视图">
+          <button type="button" role="radio" data-view="jianpu" aria-checked="true">简谱</button>
+          <button type="button" role="radio" data-view="staff" aria-checked="false">五线谱</button>
+          <button type="button" role="radio" data-view="compare" aria-checked="false">对照</button>
+        </div>
+        <!-- 原版视图下拉保留给既有逻辑读写（含禁用原因），由上方分段按钮代为操作。 -->
+        <div id="staff-view-toolbar" aria-hidden="true">
+          <label for="staff-view-select">视图</label>
+          <select id="staff-view-select" aria-label="乐谱视图" tabindex="-1"><option value="jianpu">简谱</option><option value="staff">五线谱</option><option value="compare">对照</option></select>
+          <span id="staff-view-reason" role="status"></span>
+        </div>
       </div>
 
       <div id="body" data-code-pane-side="left">
         <section id="code-workspace" aria-label="文本编辑器">
           <div id="code-workspace-header">
-            <span>文本谱</span>
-            <span class="code-workspace-hint">修改文本后乐谱自动更新</span>
+            <span class="o-pane-title">文本谱</span>
+            <span class="code-workspace-hint">修改后谱面自动更新</span>
             <button id="btn-preview-lock" type="button" aria-pressed="false" title="暂停文本修改引起的实时重排">锁定谱面</button>
           </div>
           <div id="code-pane"></div>
@@ -270,21 +306,28 @@
       </div>
 
       <footer id="statusbar">
+        <span class="o-status-dot" aria-hidden="true"></span>
         <span id="status" role="status" aria-live="polite"></span>
         <span id="workspace-position" aria-live="polite"></span>
         <div id="page-controls" role="group" aria-label="页面与缩放">
           <span id="active-score-surface">简谱</span>
           <button id="staff-resume-follow" type="button" hidden>恢复跟随</button>
-          <button id="btn-prev" type="button" title="上一页">‹</button>
-          <span id="workspace-page-count">1 / 1</span>
-          <button id="btn-next" type="button" title="下一页">›</button>
+          <span class="o-page-nav">
+            <button id="btn-prev" type="button" title="上一页（PageUp）" aria-label="上一页">‹</button>
+            <span id="workspace-page-count">1 / 1</span>
+            <button id="btn-next" type="button" title="下一页（PageDown）" aria-label="下一页">›</button>
+          </span>
           <span class="sep" aria-hidden="true"></span>
-          <button id="btn-zoom-out" type="button" title="缩小">−</button>
-          <button id="btn-zoom-reset" type="button" title="缩放复位">100%</button>
-          <button id="btn-zoom-in" type="button" title="放大">＋</button>
+          <span class="o-zoom">
+            <button id="btn-zoom-out" type="button" title="缩小（Ctrl −）" aria-label="缩小">−</button>
+            <button id="btn-zoom-reset" type="button" title="恢复 100%（Ctrl 0）">100%</button>
+            <button id="btn-zoom-in" type="button" title="放大（Ctrl ＋）" aria-label="放大">＋</button>
+          </span>
         </div>
       </footer>
-    </div>    <!-- hidden off-screen svg used for getBBox/getComputedTextLength measurement -->
+    </div>
+
+    <!-- hidden off-screen svg used for getBBox/getComputedTextLength measurement -->
     <svg id="measure-svg" width="0" height="0" aria-hidden="true"></svg>
   </body>
 </html>

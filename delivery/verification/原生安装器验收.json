@@ -1,0 +1,350 @@
+{
+  "passed": true,
+  "scope": "Static PE/import and actual NSIS payload verification; no Windows GUI execution claimed",
+  "installer": {
+    "name": "原琴助手编辑器_0.5.0_x64-setup.exe",
+    "bytes": 277412521,
+    "sha256": "76dfc5e558fd3cb1bd731cd06e36f8b7d1596e0986c9cb7c4be399817e2711f5",
+    "machine": "0x14c",
+    "architecture": "x86",
+    "peFormat": "PE32",
+    "subsystem": 2,
+    "isDll": false,
+    "coffTimestamp": 1712802157,
+    "authenticodeCertificateTablePresent": false,
+    "imports": [
+      "ADVAPI32.dll",
+      "COMCTL32.dll",
+      "GDI32.dll",
+      "KERNEL32.dll",
+      "SHELL32.dll",
+      "USER32.dll",
+      "ole32.dll"
+    ],
+    "delayImports": []
+  },
+  "application": {
+    "name": "jpeditor.exe",
+    "bytes": 44301312,
+    "sha256": "65c50a1700e8f998f72fadccce2367421a63e28ab8c12bae6fdc3407d1892174",
+    "machine": "0x8664",
+    "architecture": "x86_64",
+    "peFormat": "PE32+",
+    "subsystem": 2,
+    "isDll": false,
+    "coffTimestamp": 1793771258,
+    "authenticodeCertificateTablePresent": false,
+    "imports": [
+      "WINMM.dll",
+      "advapi32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "api-ms-win-crt-convert-l1-1-0.dll",
+      "api-ms-win-crt-heap-l1-1-0.dll",
+      "api-ms-win-crt-locale-l1-1-0.dll",
+      "api-ms-win-crt-math-l1-1-0.dll",
+      "api-ms-win-crt-runtime-l1-1-0.dll",
+      "api-ms-win-crt-stdio-l1-1-0.dll",
+      "api-ms-win-crt-string-l1-1-0.dll",
+      "bcryptprimitives.dll",
+      "comctl32.dll",
+      "dwmapi.dll",
+      "gdi32.dll",
+      "kernel32.dll",
+      "ntdll.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "user32.dll"
+    ],
+    "delayImports": []
+  },
+  "compiledApplicationVerifiedAgainstInstaller": true,
+  "compiledApplicationComparison": {
+    "compiledSha256": "24c52f370b2219215d5b4edefd2d75fb9fd89a19a2b32117fb0185c8a015af01",
+    "bundledSha256": "65c50a1700e8f998f72fadccce2367421a63e28ab8c12bae6fdc3407d1892174",
+    "rawBytesIdentical": false,
+    "mode": "tauri-nsis-bundle-marker-only",
+    "markerOffset": 40413434,
+    "compiledMarker": "__TAURI_BUNDLE_TYPE_VAR_UNK",
+    "bundledMarker": "__TAURI_BUNDLE_TYPE_VAR_NSS",
+    "changedByteCount": 3,
+    "allOtherBytesIdentical": true
+  },
+  "appLocalDlls": [
+    {
+      "name": "msvcp140.dll",
+      "bytes": 557728,
+      "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 1564323704,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "VCRUNTIME140_1.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll"
+      ],
+      "delayImports": []
+    },
+    {
+      "name": "msvcp140_1.dll",
+      "bytes": 35952,
+      "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 3137388420,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "KERNEL32.dll",
+        "MSVCP140.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll"
+      ],
+      "delayImports": []
+    },
+    {
+      "name": "onnxruntime.dll",
+      "bytes": 14148680,
+      "sha256": "114947d633e6844ce3c4b51ef6678f776628571d08a5763859c61642c8dcca9c",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 1771478799,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "ADVAPI32.dll",
+        "KERNEL32.dll",
+        "MSVCP140.dll",
+        "MSVCP140_1.dll",
+        "SETUPAPI.dll",
+        "VCRUNTIME140.dll",
+        "VCRUNTIME140_1.dll",
+        "api-ms-win-core-path-l1-1-0.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "dbghelp.dll",
+        "dxgi.dll"
+      ],
+      "delayImports": []
+    },
+    {
+      "name": "onnxruntime_providers_shared.dll",
+      "bytes": 22048,
+      "sha256": "c10763a3764f5c292072533560c341565be64f38fd2807ed5035cd177d3bbb26",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 1771478644,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll"
+      ],
+      "delayImports": []
+    },
+    {
+      "name": "vcruntime140.dll",
+      "bytes": 124544,
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 254123393,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "KERNEL32.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ],
+      "delayImports": []
+    },
+    {
+      "name": "vcruntime140_1.dll",
+      "bytes": 49792,
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
+      "machine": "0x8664",
+      "architecture": "x86_64",
+      "peFormat": "PE32+",
+      "subsystem": 3,
+      "isDll": true,
+      "coffTimestamp": 240324076,
+      "authenticodeCertificateTablePresent": true,
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ],
+      "delayImports": []
+    }
+  ],
+  "unresolvedNonSystemImports": [],
+  "expectedResources": [
+    {
+      "path": "licenses/project/LICENSE",
+      "bytes": 1493,
+      "sha256": "9fadab3627498574e60fe8eaf222aad46f3c71f7c26d2785f97eeee57829ed85",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/project/THIRD_PARTY_NOTICES.md",
+      "bytes": 3948,
+      "sha256": "c25881a97a8711c981fdc4540fdf1d82d0434e6636f8ecefae23324dbc91b3e3",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/Bravura-OFL.txt",
+      "bytes": 4420,
+      "sha256": "bdca252186865f3b2c0e76da4a4e335c14ba1d37f80194fca254ddfa88e84fbf",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/windows-runtime-manifest.json",
+      "bytes": 3642,
+      "sha256": "b4b1d9c7369d058ef6367f64bf51d80f1f2cd2ec50166263988be2dede90e85d",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/onnxruntime/LICENSE",
+      "bytes": 1094,
+      "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/onnxruntime/Privacy.md",
+      "bytes": 2490,
+      "sha256": "bfb7712b075f3f07e3ebee5dc2a296d1de32dbf71ad28663f73d1538cb6c3b08",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/onnxruntime/ThirdPartyNotices.txt",
+      "bytes": 331175,
+      "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "onnxruntime.dll",
+      "bytes": 14148680,
+      "sha256": "114947d633e6844ce3c4b51ef6678f776628571d08a5763859c61642c8dcca9c",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "onnxruntime_providers_shared.dll",
+      "bytes": 22048,
+      "sha256": "c10763a3764f5c292072533560c341565be64f38fd2807ed5035cd177d3bbb26",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/vc-runtime/LICENSE-en.rtf",
+      "bytes": 9235,
+      "sha256": "8099dc3cf9502c335da829e5c755948a12e3e6de490eb492a99deb673d883d8b",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/vc-runtime/LICENSE-zh-CN.rtf",
+      "bytes": 18214,
+      "sha256": "a808b4933ce3b3e0893504dbef43ebf90b8b567f94bd6481b6315ed9141e1b11",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "msvcp140.dll",
+      "bytes": 557728,
+      "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "msvcp140_1.dll",
+      "bytes": 35952,
+      "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "vcruntime140.dll",
+      "bytes": 124544,
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "vcruntime140_1.dll",
+      "bytes": 49792,
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "Bravura.otf",
+      "bytes": 513240,
+      "sha256": "b0f5e2c152f90e86f97d0ba9149e784988190978d171cea6bc5ac4862eb87763",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "ocr/det.onnx",
+      "bytes": 4745517,
+      "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "ocr/rec.onnx",
+      "bytes": 21160007,
+      "sha256": "3b2569fbb5c6ec5fd7521920d46b42991ac27a348bc519a57de3dde6507e3f25",
+      "matchesBuildInput": true
+    },
+    {
+      "path": "licenses/vexflow-LICENSE.txt",
+      "bytes": 1201,
+      "sha256": "5522a52057a68b081dd3e06a878584b565c6a3f7e7ddb154dd24f25b5630216f",
+      "matchesBuildInput": true
+    }
+  ],
+  "webview2Installers": [
+    {
+      "path": "$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe",
+      "bytes": 215017168,
+      "sha256": "62863f0f0611a16ccf124b4f15650c3b66624504eba74d7cde1e2ae5d951249b"
+    }
+  ],
+  "webview2SourceMatch": {
+    "matchesBuildInput": true,
+    "sha256": "62863f0f0611a16ccf124b4f15650c3b66624504eba74d7cde1e2ae5d951249b",
+    "input": "/workspace/scratch/05778d03e7e7/native-build/cache/tauri/x64/d5cc3c1c-bb59-4158-aedc-db0035e44466/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "extractedPath": "$TEMP/MicrosoftEdgeWebView2RuntimeInstaller.exe"
+  },
+  "nsisArchiveIntegrityPassed": true,
+  "extractedFileCount": 27
+}

@@ -103,12 +103,13 @@ try {
     const matrix = document.querySelector("#staff-pages svg").getScreenCTM();
     const ruler = new DOMPoint(anchor.x, span.rulerY).matrixTransform(matrix);
     const note = new DOMPoint(anchor.x, span.bottomLineY - span.lineSpacing / 2).matrixTransform(matrix);
-    doc.dispose(); return { ruler: { x: ruler.x, y: ruler.y }, note: { x: note.x, y: note.y } };
+    const nextTick = span.gridAnchors.find(candidate => candidate.tick > anchor.tick)?.tick;
+    doc.dispose(); return { ruler: { x: ruler.x, y: ruler.y }, note: { x: note.x, y: note.y }, nextTick };
   });
   await page.mouse.click(pointer.ruler.x, pointer.ruler.y);
   check("ruler click moves cursor without adding notes", await page.evaluate(() => window.__app.getStaffEditorState().cursor.offset === "1" && window.__app.getText()) === sourceBeforeHover);
   await page.keyboard.press("ArrowRight");
-  check("right moves one real rhythm tick", await page.evaluate(() => window.__app.getStaffEditorState().cursor.offset) === "2");
+  check("right moves one real rhythm tick", await page.evaluate(() => window.__app._input.cursor.offset.toFloat()) === pointer.nextTick);
   await page.keyboard.press("ArrowLeft");
   check("left returns to the same tick without rewriting notes", await page.evaluate(() => window.__app.getStaffEditorState().cursor.offset === "1" && window.__app.getText()) === sourceBeforeHover);
   await page.mouse.click(pointer.note.x, pointer.note.y); await ready();

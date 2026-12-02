@@ -1,0 +1,227 @@
+{
+  "sha256_of_canonical_manifest": "f7378a2f6b2cc3f71d666a593f42a9b1fff32ce2dd44da88aba32c8f8f8188cd",
+  "file_count": 44,
+  "total_bytes": 47903155,
+  "files": [
+    {
+      "path": "assets/Avid - 86 -不存在的战区-CwMr_MC8.mid",
+      "size": 15437,
+      "sha256": "c40509292e0d68912ad4e4e4068551034834ca2c3f112040aacaa13e2cea4fa8"
+    },
+    {
+      "path": "assets/index-66g7CUWZ.css",
+      "size": 108919,
+      "sha256": "deaca77dc8e9ffaa4ed32270366e4e18e3ae4765c0259d68ce7a5b57ae6f7130"
+    },
+    {
+      "path": "assets/index-BXa8rT9m.js",
+      "size": 6892,
+      "sha256": "93df62b73c93e4956f98867dacc077b4b63e07a78a40351e074e0f6459f7ec54"
+    },
+    {
+      "path": "assets/index-BtrzhLQG.js",
+      "size": 2620,
+      "sha256": "b190c10bb5e6cc586e90e93672b7018417038b2ac8ff220d72697afe4ebf8b8a"
+    },
+    {
+      "path": "assets/index-C0-rBhIt.js",
+      "size": 287,
+      "sha256": "61dd2cf5238ad276f36c84132ee2450a730412280e1cb87c711c2d8218a1ee02"
+    },
+    {
+      "path": "assets/index-C6xHUsg2.js",
+      "size": 15829,
+      "sha256": "c8b748e5accdfebed43c2c7ad18321c7bd37d2a568dde049f46f0c070e1c7759"
+    },
+    {
+      "path": "assets/index-CWXOq8RV.js",
+      "size": 339,
+      "sha256": "11dabe76e3b38d722518d39ff310eb84c670249ca7117b8537387631224101ad"
+    },
+    {
+      "path": "assets/index-CzEiKGDW.js",
+      "size": 2169847,
+      "sha256": "2348a25cab0b25e740de4b5dc76d47d1b325efed8a2d3a5cdbd7f6053fdd551b"
+    },
+    {
+      "path": "assets/mobile-file-Dy2igVRM.js",
+      "size": 2118,
+      "sha256": "3d952f8868fe1b4cd7f5dd622739ea8fe117c49f9ef51715d2240396ba79d61c"
+    },
+    {
+      "path": "assets/mobile-recognize-DrAzFKO6.js",
+      "size": 1959,
+      "sha256": "fe130efe22485da5fc98bcc251c12205095760dd6ba0b2d5d72e4841a21ec37e"
+    },
+    {
+      "path": "assets/ort-wasm-simd-threaded-Bb4gTywK.mjs",
+      "size": 24180,
+      "sha256": "0a1e718d99c41b22c21f2520ff4f9e883a6b5533856e398d21816ee8eb8185d3"
+    },
+    {
+      "path": "assets/ort-wasm-simd-threaded-Cpm-ox6i.wasm",
+      "size": 13479978,
+      "sha256": "d1ab1b94b16a65b29d710d0b587b29e7bed336827577623913479b8afe8113e6"
+    },
+    {
+      "path": "assets/ort.wasm.bundle.min-i23d-ndq.js",
+      "size": 72741,
+      "sha256": "1302557ab89235551600fca2122454f2832933f2ab363673a2f106a500ab2f10"
+    },
+    {
+      "path": "assets/path-BfqSBHxW.js",
+      "size": 3762,
+      "sha256": "8f3d6f9f18c579ffd892b62afe37b0abb40ac85f5f0697fcca8ac3f2d58255ed"
+    },
+    {
+      "path": "assets/pdf-CfP-JzcY.js",
+      "size": 483141,
+      "sha256": "dff80a0c8426633f5d859547e1055fd07b13b5c1a3e2f643f9715a1df4dd4f04"
+    },
+    {
+      "path": "assets/pdf.worker.min-CWpYdfRJ.js",
+      "size": 68,
+      "sha256": "d03fc8b6972439ff59b7d4a06bb01b07a758bb306a8f1443f2928c4ffb716a14"
+    },
+    {
+      "path": "assets/pdf.worker.min-Dswkl-cV.mjs",
+      "size": 1265413,
+      "sha256": "8ab0e5e30031b4a06ecfddd5ae9562f0227f830ee7ec9ed1a968b134243d2386"
+    },
+    {
+      "path": "assets/renderer-f_eRikNk.js",
+      "size": 376822,
+      "sha256": "e510e0ddb5b1e5a35f00f3a9ae546b5f34177d108a4d3d053d49061b9fb8f4eb"
+    },
+    {
+      "path": "assets/renderer-test-support-C61CBwQB.js",
+      "size": 543,
+      "sha256": "24c4c09a0e8e6b85a065753b740eeb4a5fc2c1dcce15070cd95c48fbd97611d3"
+    },
+    {
+      "path": "assets/webview-D-wb3Ozb.js",
+      "size": 3307,
+      "sha256": "e1d31314ff3478c07f0c2e5d01596f5bbe7ba439d02ea2ea101b7b433e7531ad"
+    },
+    {
+      "path": "assets/window-ClQSkAM3.js",
+      "size": 15441,
+      "sha256": "9b4ac10b71495e3e72681c69311b433732099b746e3581e2202deb92f90e7ab7"
+    },
+    {
+      "path": "coi-serviceworker.js",
+      "size": 5882,
+      "sha256": "1ff707450dfea4dd56a27e00fdb58b49c7ddd85e1cc9f8c44d3123e1d5df0335"
+    },
+    {
+      "path": "favicon.ico",
+      "size": 54486,
+      "sha256": "a3adcd4e1249615b4e0166fb183818a8b36c654d21f33551f9eda69fb906a2f3"
+    },
+    {
+      "path": "favicon.svg",
+      "size": 506,
+      "sha256": "3e586f8496995d76a26587d1c7e4657664c6072473de886f74065b2a6ae6de3f"
+    },
+    {
+      "path": "index.html",
+      "size": 21465,
+      "sha256": "3c5e582ddb052e01765c1500c840effe1b19cff71b6ccc401fc35581184b2ec0"
+    },
+    {
+      "path": "llms.txt",
+      "size": 1473,
+      "sha256": "e61e0d379af9c2fb6ea31adb3c339a6136961a6f1bea2ef94e7312705f393d85"
+    },
+    {
+      "path": "manifest.webmanifest",
+      "size": 458,
+      "sha256": "727092b34f0b6a532735a66083b0006041d69fdcb7e10a609b857be9dbce1340"
+    },
+    {
+      "path": "og-image.png",
+      "size": 309885,
+      "sha256": "8a78266e9913d1350838d6bb21be6e637a9bb5db4e69ea57bbfa981a7b774941"
+    },
+    {
+      "path": "redist/Bravura.otf",
+      "size": 513240,
+      "sha256": "b0f5e2c152f90e86f97d0ba9149e784988190978d171cea6bc5ac4862eb87763"
+    },
+    {
+      "path": "redist/Bravura.woff2",
+      "size": 313448,
+      "sha256": "74db0954f199400329feef82477fce8ee3947bba2577c7f7ff7dcd081cb3d6f9"
+    },
+    {
+      "path": "redist/BravuraText.woff2",
+      "size": 504280,
+      "sha256": "fad864dba033b72407461512b4345d6d3b638721073f84050d508282e6076894"
+    },
+    {
+      "path": "redist/bravura_metadata.json",
+      "size": 1063612,
+      "sha256": "6483b51b4b7355869dc40e39c8f1687bf0b9810e7ad409aa234295fa20d998c1"
+    },
+    {
+      "path": "redist/ocr/ch_PP-OCRv4_det_infer.onnx",
+      "size": 4745517,
+      "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"
+    },
+    {
+      "path": "redist/ocr/ch_PP-OCRv6_small_rec_infer.onnx",
+      "size": 21160007,
+      "sha256": "3b2569fbb5c6ec5fd7521920d46b42991ac27a348bc519a57de3dde6507e3f25"
+    },
+    {
+      "path": "redist/ocr/ppocrv6_dict.txt",
+      "size": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    },
+    {
+      "path": "redist/pdfjs/jbig2.wasm",
+      "size": 104852,
+      "sha256": "e6bee67724a7b5436fe8162638e3708cfc8d52b6342db69a49715e30ff27cfdc"
+    },
+    {
+      "path": "redist/pdfjs/jbig2_nowasm_fallback.js",
+      "size": 145703,
+      "sha256": "04c795a6657a4553a64b781ea3e85256203d913c3b71b72b85fa3ce00622f458"
+    },
+    {
+      "path": "redist/pdfjs/openjpeg.wasm",
+      "size": 252032,
+      "sha256": "004a0e62db930ba9ff2a22212f4554d0bb57a0635a8287caf70f98117cee14ba"
+    },
+    {
+      "path": "redist/pdfjs/openjpeg_nowasm_fallback.js",
+      "size": 451590,
+      "sha256": "0f998419819da4491d8302222aa9e2ff2494685641aa2a6c21c3760c29f3e319"
+    },
+    {
+      "path": "redist/pdfjs/qcms_bg.wasm",
+      "size": 96589,
+      "sha256": "663d86126d5f5fcb1c61490f94353e2a8375660b8c5498ab3ebab5a34b08800e"
+    },
+    {
+      "path": "redist/vexflow-LICENSE.txt",
+      "size": 1201,
+      "sha256": "5522a52057a68b081dd3e06a878584b565c6a3f7e7ddb154dd24f25b5630216f"
+    },
+    {
+      "path": "robots.txt",
+      "size": 292,
+      "sha256": "dacf526438066e442eb133f4a8098c25cb53dacf6a65de912a59d0e0aa02c10b"
+    },
+    {
+      "path": "sitemap.xml",
+      "size": 703,
+      "sha256": "60b4da3be6f2e6648562667813f93c98c37f67d3df67507527a8a1aed81148af"
+    },
+    {
+      "path": "yuanqin-logo.png",
+      "size": 31344,
+      "sha256": "a7514ebe6446490db2d35e270a5a8b8758ca3617793ffa2ea99b2c5c4abfedc8"
+    }
+  ]
+}

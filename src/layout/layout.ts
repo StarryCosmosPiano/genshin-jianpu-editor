@@ -254,6 +254,8 @@ export class GraphicPath extends PageItem {
 
 export class Group extends PageItem {
   private retainedBounds: Rect | null = null;
+  /** Emergency fit for a complete overwide system; ordinary systems stay at 1. */
+  fitScale = 1;
 
   /** A reused completed system may move as a whole during pagination, but
    * its already normalized descendants need no further geometry updates. */
@@ -475,41 +477,27 @@ export abstract class SlurTieBase extends Group {
     const theta = Math.atan2(dy, dx);
     const cos = Math.cos(-theta);
     const sin = Math.sin(-theta);
-    // Evaluate curve shape in music units, then return page coordinates.
-    // Minimum bows and short system-edge fragments follow the glyph scale.
+    // Evaluate the slur in music units to preserve its minimum bow at every scale.
     const musicDist = dist / musicScale;
     const xlen = Math.min(musicDist * 0.04 + 10, musicDist * 0.25) * musicScale;
     const naturalSag = Math.log10(Math.max(musicDist, 1)) * 17 - 16;
-    // The logarithmic curve approaches (and for very short spans crosses)
-    // zero. That made a short tie, including a system-edge fragment, look
-    // like a straight tapered rule. Preserve a visible upward bow while
-    // keeping the old geometry for normal and long spans.
     const minimumSag = Math.min(6, Math.max(4, musicDist * 0.16));
     const h = -Math.max(minimumSag, naturalSag) * musicScale;
-    let p1 = new Point(xlen, h).rotate(cos, sin);
-    let p2 = new Point(dist - xlen, h).rotate(cos, sin);
-    p1 = p1.offset(xl, yl);
-    p2 = p2.offset(xl, yl);
+    const p1 = new Point(xlen, h).rotate(cos, sin).offset(xl, yl);
+    const p2 = new Point(dist - xlen, h).rotate(cos, sin).offset(xl, yl);
     return [p1, p2, cos];
   }
 
+  protected abstract drawCurve(path: GraphicPath, pl: Point, pr: Point, thickness: number, musicScale: number): void;
+
   init(pl: Point, pr: Point, thickness: number, clr: number, musicScale = 1): void {
-    let [pt0, pt1, cos] = SlurTieBase.calcSlurPoints(pl, pr, musicScale);
-    const lw0 = thickness / cos;
-
-    // (the "line" object is computed but not added in the original; skipped)
-
     const obj = new GraphicPath();
     obj.fill = true;
     obj.stroke = true;
     obj.strokeWidth = musicScale;
     obj.strokeColor = clr;
     obj.fillColor = clr;
-    obj.moveTo(pl);
-    obj.cubicTo(pt0, pt1, pr);
-    pt0 = pt0.offset(lw0 / 2, 0);
-    pt1 = pt1.offset(0, lw0 / 2);
-    obj.cubicTo(pt1, pt0, pl);
+    this.drawCurve(obj, pl, pr, thickness, musicScale);
     obj.close();
 
     const box = obj.computeTightBounds();
@@ -526,8 +514,90 @@ export abstract class SlurTieBase extends Group {
     this.height = box.height;
   }
 }
-export class Tie extends SlurTieBase {}
-export class Slur extends SlurTieBase {}
+
+type TieFragment = "incoming" | "outgoing";
+
+export class Tie extends SlurTieBase {
+  constructor(private readonly fragment?: TieFragment) { super(); }
+
+  protected drawCurve(path: GraphicPath, pl: Point, pr: Point, thickness: number, musicScale: number): void {
+    const dx = pr.x - pl.x, dy = pr.y - pl.y;
+    const span = Math.hypot(dx, dy);
+    if (span < 1e-6) { path.moveTo(pl); return; }
+    const halfSpan = this.fragment ? span : span / 2;
+    const rise = Math.min(10 * musicScale, Math.max(3.25 * musicScale, halfSpan * 0.55));
+    const band = Math.min(thickness / 3, rise * 0.3);
+    const point = (along: number, above: number) =>
+      new Point(pl.x + (dx * along + dy * above) / span, pl.y + (dy * along - dx * above) / span);
+
+    // Each shoulder meets the level crown tangentially. A system break
+    // bisects that crown, keeping the cut edge at its full ribbon thickness.
+    const contour = (from: number, to: number, h: number, startTip: boolean, endTip: boolean) => {
+      const shoulder = Math.sign(to - from) * halfSpan * 0.72;
+      if (startTip) {
+        path.cubicTo(point(from + shoulder * 0.08, h * 0.55),
+          point(from + shoulder * 0.4, h), point(from + shoulder, h));
+      }
+      path.lineTo(point(endTip ? to - shoulder : to, h));
+      if (endTip) {
+        path.cubicTo(point(to - shoulder * 0.4, h),
+          point(to - shoulder * 0.08, h * 0.55), point(to, 0));
+      }
+    };
+    const leftTip = this.fragment !== "incoming", rightTip = this.fragment !== "outgoing";
+    path.moveTo(point(0, leftTip ? 0 : rise));
+    contour(0, span, rise, leftTip, rightTip);
+    if (!rightTip) path.lineTo(point(span, rise - band));
+    contour(span, 0, rise - band, rightTip, leftTip);
+  }
+}
+
+export class Slur extends SlurTieBase {
+  protected drawCurve(path: GraphicPath, pl: Point, pr: Point, thickness: number, musicScale: number): void {
+    const [p1, p2, cos] = SlurTieBase.calcSlurPoints(pl, pr, musicScale);
+    const lw0 = thickness / cos;
+    path.moveTo(pl);
+    path.cubicTo(p1, p2, pr);
+    path.cubicTo(p2.offset(0, lw0 / 2), p1.offset(lw0 / 2, 0), pl);
+  }
+}
+
+/** Fit a completed system by scaling its measured geometry, not only its SVG.
+ * Keeping the PageItem coordinates and font metrics physical also keeps note
+ * picking, playback highlights and the rhythm input grid aligned. The source
+ * Score and the user's document-wide engraving preferences are untouched. */
+export function fitSystemToWidth(group: Group, availableWidth: number): void {
+  if (!Number.isFinite(availableWidth) || availableWidth <= 1) return;
+  // Normal justified systems can extend by a final barline's ink width.
+  // Keep that sub-point stroke allowance from shrinking ordinary notation.
+  if (group.width <= availableWidth + 1) return;
+  const scaleGeometry = (item: PageItem, factor: number, move: boolean): void => {
+    if (move) { item.x *= factor; item.y *= factor; }
+    item.width *= factor;
+    item.height *= factor;
+    if (item instanceof TextFrame) {
+      item.font = item.font.scaled(factor);
+      item.strokeWidth *= factor;
+    } else if (item instanceof GraphicLine) {
+      item.p0 = new Point(item.p0.x * factor, item.p0.y * factor);
+      item.p1 = new Point(item.p1.x * factor, item.p1.y * factor);
+      item.strokeWidth *= factor;
+    } else if (item instanceof GraphicPath) {
+      item.segs = item.segs.map(segment => ({ ...segment, pts: segment.pts.map(value => value * factor) }));
+      item.strokeWidth *= factor;
+    }
+    for (const child of item.children) scaleGeometry(child, factor, true);
+  };
+  // Remeasure text with the same browser engine after changing its point size.
+  // A small physical inset also leaves room for the final barline's stroke.
+  for (let attempt = 0; attempt < 4 && group.width > availableWidth; attempt++) {
+    const factor = (availableWidth - 1) / group.width;
+    scaleGeometry(group, factor, false);
+    group.fitScale *= factor;
+    group.update();
+  }
+  group.classes.add('width-fitted-system');
+}
 
 // ---------------- Entry hierarchy ----------------
 
@@ -1798,7 +1868,8 @@ function tupletAbsoluteRange(tuplet: S.Tuplet): { start: number; end: number } {
 
 function sameTupletRange(left: S.Tuplet, right: S.Tuplet): boolean {
   const a = tupletAbsoluteRange(left), b = tupletAbsoluteRange(right);
-  return Math.abs(a.start - b.start) < 1e-8 && Math.abs(a.end - b.end) < 1e-8;
+  return left.ratioNumerator === right.ratioNumerator && left.ratioDenominator === right.ratioDenominator
+    && Math.abs(a.start - b.start) < 1e-8 && Math.abs(a.end - b.end) < 1e-8;
 }
 
 /** Keep independent voice timing while suppressing duplicate brackets across
@@ -2105,10 +2176,9 @@ export class Line {
     return grps;
   }
 
-  private addSlurTie(a: S.Note, b: S.Note, ypos: number, thickness: number, clr: number, musicScale: number): Tie {
+  private addSlurTie(grp: SlurTieBase, a: S.Note, b: S.Note, ypos: number, thickness: number, clr: number, musicScale: number): void {
     const ena = this.chordEntry.get(a.chord);
     const enb = this.chordEntry.get(b.chord);
-    const grp = new Tie();
     grp.classes.add("tie-span");
     let pl = new Point(ena!.cx, ypos);
     let pr = new Point(enb!.cx, ypos);
@@ -2121,7 +2191,6 @@ export class Line {
     grp.normalizeX();
     grp.normalizeY();
     this.group.add(grp);
-    return grp;
   }
 
   private addSystemTieFragment(
@@ -2129,11 +2198,11 @@ export class Line {
     pr: Point,
     thickness: number,
     clr: number,
-    side: "incoming" | "outgoing",
+    side: TieFragment,
     musicScale: number,
   ): void {
     if (pr.x <= pl.x + 1e-6) return;
-    const grp = new Tie();
+    const grp = new Tie(side);
     grp.classes.add("tie-span");
     grp.classes.add(`tie-system-${side}`);
     grp.init(pl, pr, thickness, clr, musicScale);
@@ -2177,7 +2246,7 @@ export class Line {
       const endEntry = endCh ? this.chordEntry.get(endCh) : undefined;
       if (endEntry) {
         const ypos = Math.min(this.tiedTop(e, opt, true), this.tiedTop(endEntry, opt, false));
-        this.addSlurTie(nt, nt.tieNext!, ypos, thickness, opt.color, opt.musicLength(1));
+        this.addSlurTie(new Tie(), nt, nt.tieNext!, ypos, thickness, opt.color, opt.musicLength(1));
       } else if (nt.tieNext) {
         const dx = e.number!.font.size / 14;
         const startX = e.group.x + e.cx + (nt.tiePrev !== null ? dx : 0);
@@ -2257,11 +2326,11 @@ export class Line {
       const ypos = Math.min(...span.map((entry, index) =>
         this.slurTop(entry, opt, index === 0)));
       const nb = endCh!.notes[0];
-      const slur = this.addSlurTie(nt, nb, ypos, thickness, opt.color, opt.musicLength(1));
+      const slur = new Slur();
       // Every rendered occurrence refers to the same semantic start chord.
-      // Ties share this geometry builder but retain their existing hit behavior.
       slur.data = e.chord;
       slur.classes.add("jianpu-slur");
+      this.addSlurTie(slur, nt, nb, ypos, thickness, opt.color, opt.musicLength(1));
     }
   }
 
@@ -2396,6 +2465,7 @@ export class Line {
       line.group.normalizeY();
       line.group.update();
       line.addRhythmGuide(opt);
+      fitSystemToWidth(line.group, width);
       lines.push(line);
     }
     return this.layoutVertically(lines, opt, height, firstHeaderReserve);
@@ -2437,6 +2507,7 @@ export class Line {
       l.group.normalizeY();
       l.group.update();
       l.addRhythmGuide(opt);
+      fitSystemToWidth(l.group, width);
     }
     return this.layoutVertically(lines, opt, height, firstHeaderReserve);
   }
@@ -2728,7 +2799,8 @@ export class Line {
       const txt = new SmuflText(opt);
       txt.classes.add("tuplet-number");
       txt.color = opt.color;
-      txt.text = GlyphCodes.tuplet3;
+      txt.text = String(t.ratioNumerator).replace(/\d/g,
+        digit => String.fromCharCode(GlyphCodes.tuplet0.charCodeAt(0) + Number(digit)));
       const w = txt.measureText();
       txt.x = width / 2 - w / 2;
       txt.y = -numberSize * 0.05;
@@ -3205,6 +3277,9 @@ export class Layout {
   options: LayoutOptions;
   pages: Group[] = [];
   private _rhythmInputSpans: RhythmInputSpan[] = [];
+  private pianoInputGeometry = new WeakMap<PageItem, {
+    pageIndex: number; x: number; y: number; spans: RhythmInputSpan[];
+  }>();
   private pianoMeasureCache: CachedPianoMeasure[] = [];
   private pianoSystemCache: CachedPianoSystem[] = [];
   private pianoSnapshot: ScoreLayoutSnapshot | null = null;
@@ -3230,7 +3305,19 @@ export class Layout {
   private rebuildRhythmInputSpans(): void {
     type Hit = { entry: Entry; page: Group; container: PageItem };
     const hits: Hit[] = [];
+    const spans: RhythmInputSpan[] = [];
+    const pageIndexes = new Map(this.pages.map((page, index) => [page, index]));
     const visit = (item: PageItem, page: Group): void => {
+      // Piano layout reuses a complete system only when its music and packed
+      // columns match. Hit geometry is also reusable at the same page origin.
+      const cached = this.pianoInputGeometry.get(item);
+      if (cached && cached.pageIndex === pageIndexes.get(page)) {
+        const pos = item.pos(page);
+        if (cached.x === page.x + pos.x && cached.y === page.y + pos.y) {
+          for (const span of cached.spans) spans.push(span);
+          return;
+        }
+      }
       if (item.data instanceof NoteEntry || item.data instanceof Barline) {
         const entry = item.data;
         let container: PageItem = entry.line.group;
@@ -3259,8 +3346,8 @@ export class Layout {
       byGroup.set(hit.entry.sourceGroupIndex, byMeasure);
       grouped.set(hit.container, byGroup);
     }
-    const spans: RhythmInputSpan[] = [];
     for (const [container, byGroup] of grouped) {
+      const firstSpan = spans.length;
       for (const byMeasure of byGroup.values()) {
         const firstHit = [...byMeasure.values()][0]?.[0];
         if (!firstHit) continue;
@@ -3384,7 +3471,7 @@ export class Layout {
               };
             });
           spans.push({
-          pageIndex: this.pages.indexOf(page),
+          pageIndex: pageIndexes.get(page)!,
           partIndexes: [...new Set(measureHits.map(({ entry }) => entry.sourcePartIndex))].sort((a, b) => a - b),
           measureIndex,
           xStart: start,
@@ -3399,6 +3486,13 @@ export class Layout {
           owner: container,
           });
         }
+      }
+      if (container.classes.has("piano-system") && spans.length > firstSpan) {
+        const pageIndex = spans[firstSpan].pageIndex;
+        const page = this.pages[pageIndex];
+        const pos = container.pos(page);
+        this.pianoInputGeometry.set(container, { pageIndex, x: page.x + pos.x, y: page.y + pos.y,
+          spans: spans.slice(firstSpan) });
       }
     }
     this._rhythmInputSpans = spans.sort((a, b) =>
@@ -3946,6 +4040,7 @@ export class Layout {
       }
     }
     pair.update();
+    fitSystemToWidth(pair, width);
     return { group: pair, pageAfter };
   }
 
@@ -4185,6 +4280,7 @@ export class Layout {
       }
     }
     system.update();
+    fitSystemToWidth(system, width);
     return { group: system, pageAfter };
   }
 

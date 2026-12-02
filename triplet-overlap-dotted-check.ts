@@ -278,8 +278,8 @@ for (const kind of ["keyboard", "number"] as const) for (const span of spans)
       sources: [], tasks: [{ part, at, span, source: "rest" }] });
   }
 
-// A dotted source is converted over its undotted base span; its remaining tail
-// is ordinary silence. Also exercise an ordinary dotted note in the other voice.
+// The dotted source supplies its complete real span. An ordinary attack on
+// the opposite hand still uses that other hand's own duration.
 const dots = [f(3, 16), f(3, 8), f(3, 4), f(3, 2), f(3)];
 for (const kind of ["keyboard", "number"] as const) for (const dot of dots)
   for (const at of [f(0), f(1, 2), f(1), f(2)]) {
@@ -291,7 +291,7 @@ for (const kind of ["keyboard", "number"] as const) for (const dot of dots)
         division: dot.equals(f(3, 16)) ? 64 : dot.equals(f(3, 8)) ? 32 : 16,
         sources: [{ part: dottedPart, at, duration: dot, pitch: dottedPart ? 67 : 60 },
           { part: other, at: f(0), duration: f(1), pitch: other ? 67 : 60 }],
-        tasks: [{ part: dottedPart, at, span: base }] });
+        tasks: [{ part: dottedPart, at, span: dot }] });
       if (at.equals(f(0))) run({ family: "dotted", relation: "ordinary-dotted", kind, order: "single",
         division: dot.equals(f(3, 16)) ? 64 : dot.equals(f(3, 8)) ? 32 : 16,
         sources: [{ part: other, at: f(0), duration: dot, pitch: other ? 67 : 60 },

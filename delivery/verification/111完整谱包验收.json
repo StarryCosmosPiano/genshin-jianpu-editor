@@ -1,0 +1,391 @@
+{
+  "passed": true,
+  "sourceSha256": "5408ac41e8d0175283b21fdffc11f1ee8fd041db6d706072c6367d41c763d9d7",
+  "sourceUnchanged": true,
+  "storedMasterEventsVerified": true,
+  "noteCount": 2160,
+  "durationQuarter": 285.25,
+  "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+  "reopened": [
+    {
+      "file": "未命名曲_原琴简谱.jpwabc",
+      "noteCount": 2160,
+      "durationQuarter": 285.25,
+      "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549"
+    },
+    {
+      "file": "未命名曲_键盘谱（含元数据）.txt",
+      "noteCount": 2160,
+      "durationQuarter": 285.25,
+      "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549"
+    },
+    {
+      "file": "未命名曲_数字谱（含元数据）.txt",
+      "noteCount": 2160,
+      "durationQuarter": 285.25,
+      "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549"
+    }
+  ],
+  "formats": {
+    "native": {
+      "passed": true,
+      "sourceNotes": 2160,
+      "restoredNotes": 2160,
+      "sourceDuration": 285.25,
+      "restoredDuration": 285.25,
+      "mismatches": [],
+      "missingTuples": [],
+      "unexpectedTuples": [],
+      "measureAudit": []
+    },
+    "keyboard": {
+      "passed": true,
+      "sourceNotes": 2160,
+      "restoredNotes": 2160,
+      "sourceDuration": 285.25,
+      "restoredDuration": 285.25,
+      "mismatches": [],
+      "missingTuples": [],
+      "unexpectedTuples": [],
+      "measureAudit": []
+    },
+    "number": {
+      "passed": true,
+      "sourceNotes": 2160,
+      "restoredNotes": 2160,
+      "sourceDuration": 285.25,
+      "restoredDuration": 285.25,
+      "mismatches": [],
+      "missingTuples": [],
+      "unexpectedTuples": [],
+      "measureAudit": []
+    },
+    "midi": {
+      "passed": true,
+      "sourceNotes": 2160,
+      "restoredNotes": 2160,
+      "sourceDuration": 285.25,
+      "restoredDuration": 285.25,
+      "mismatches": [],
+      "missingTuples": [],
+      "unexpectedTuples": []
+    }
+  },
+  "plainTextProjections": {
+    "keyboard": {
+      "sourceDurationQuarter": 285.25,
+      "sourceFirstOnsetQuarter": 0,
+      "omittedLeadingQuarter": 0,
+      "genuineOpeningPickup": false,
+      "pickupPaddingQuarter": 0,
+      "independentVoicesPreserved": false,
+      "tieProjection": {
+        "omittedMembers": 64,
+        "continuationChords": 49
+      },
+      "tupletProjection": {
+        "rebuiltBeats": 9,
+        "rebuilt": [
+          {
+            "measure": 23,
+            "beat": 4,
+            "sourceStartQuarter": 91,
+            "sourceEndQuarter": 92
+          },
+          {
+            "measure": 27,
+            "beat": 4,
+            "sourceStartQuarter": 107,
+            "sourceEndQuarter": 108
+          },
+          {
+            "measure": 39,
+            "beat": 1,
+            "sourceStartQuarter": 152,
+            "sourceEndQuarter": 153
+          },
+          {
+            "measure": 39,
+            "beat": 2,
+            "sourceStartQuarter": 153,
+            "sourceEndQuarter": 154
+          },
+          {
+            "measure": 47,
+            "beat": 4,
+            "sourceStartQuarter": 187,
+            "sourceEndQuarter": 188
+          },
+          {
+            "measure": 51,
+            "beat": 4,
+            "sourceStartQuarter": 203,
+            "sourceEndQuarter": 204
+          },
+          {
+            "measure": 54,
+            "beat": 1,
+            "sourceStartQuarter": 212,
+            "sourceEndQuarter": 213
+          },
+          {
+            "measure": 57,
+            "beat": 4,
+            "sourceStartQuarter": 227,
+            "sourceEndQuarter": 228
+          },
+          {
+            "measure": 66,
+            "beat": 4,
+            "sourceStartQuarter": 263,
+            "sourceEndQuarter": 264
+          }
+        ],
+        "addedDurationSymbols": {}
+      },
+      "arpeggioProjection": {
+        "expandedChords": 0,
+        "expandedNotes": 0,
+        "addedDurationSymbols": {}
+      },
+      "readBack": {
+        "distinctOnsetsPassed": true,
+        "clockDurationPassed": true,
+        "readerToSourceOffsetQuarter": 0,
+        "readerLeadingFillQuarter": 0,
+        "readerDurationQuarter": 285.25,
+        "mappedSourceDurationQuarter": 285.25,
+        "missingOnsetCount": 0,
+        "unexpectedOnsetCount": 0,
+        "missingOnsets": [],
+        "unexpectedOnsets": [],
+        "measureAudit": []
+      }
+    },
+    "number": {
+      "sourceDurationQuarter": 285.25,
+      "sourceFirstOnsetQuarter": 0,
+      "omittedLeadingQuarter": 0,
+      "genuineOpeningPickup": false,
+      "pickupPaddingQuarter": 0,
+      "independentVoicesPreserved": false,
+      "tieProjection": {
+        "omittedMembers": 64,
+        "continuationChords": 49
+      },
+      "tupletProjection": {
+        "rebuiltBeats": 9,
+        "rebuilt": [
+          {
+            "measure": 23,
+            "beat": 4,
+            "sourceStartQuarter": 91,
+            "sourceEndQuarter": 92
+          },
+          {
+            "measure": 27,
+            "beat": 4,
+            "sourceStartQuarter": 107,
+            "sourceEndQuarter": 108
+          },
+          {
+            "measure": 39,
+            "beat": 1,
+            "sourceStartQuarter": 152,
+            "sourceEndQuarter": 153
+          },
+          {
+            "measure": 39,
+            "beat": 2,
+            "sourceStartQuarter": 153,
+            "sourceEndQuarter": 154
+          },
+          {
+            "measure": 47,
+            "beat": 4,
+            "sourceStartQuarter": 187,
+            "sourceEndQuarter": 188
+          },
+          {
+            "measure": 51,
+            "beat": 4,
+            "sourceStartQuarter": 203,
+            "sourceEndQuarter": 204
+          },
+          {
+            "measure": 54,
+            "beat": 1,
+            "sourceStartQuarter": 212,
+            "sourceEndQuarter": 213
+          },
+          {
+            "measure": 57,
+            "beat": 4,
+            "sourceStartQuarter": 227,
+            "sourceEndQuarter": 228
+          },
+          {
+            "measure": 66,
+            "beat": 4,
+            "sourceStartQuarter": 263,
+            "sourceEndQuarter": 264
+          }
+        ],
+        "addedDurationSymbols": {}
+      },
+      "arpeggioProjection": {
+        "expandedChords": 0,
+        "expandedNotes": 0,
+        "addedDurationSymbols": {}
+      },
+      "readBack": {
+        "distinctOnsetsPassed": true,
+        "clockDurationPassed": true,
+        "readerToSourceOffsetQuarter": 0,
+        "readerLeadingFillQuarter": 0,
+        "readerDurationQuarter": 285.25,
+        "mappedSourceDurationQuarter": 285.25,
+        "missingOnsetCount": 0,
+        "unexpectedOnsetCount": 0,
+        "missingOnsets": [],
+        "unexpectedOnsets": [],
+        "measureAudit": []
+      }
+    }
+  },
+  "midiClock": {
+    "ppq": 960,
+    "endQuarter": 285.25,
+    "sourceEndQuarter": 470.0364583333333,
+    "notationEndQuarter": 285.25,
+    "policy": "preserve-notation-eot"
+  },
+  "pages": [
+    {
+      "surface": "jianpu",
+      "page": 1,
+      "checkedElements": 608,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 2,
+      "checkedElements": 880,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 3,
+      "checkedElements": 888,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 4,
+      "checkedElements": 897,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 5,
+      "checkedElements": 738,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 6,
+      "checkedElements": 788,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "jianpu",
+      "page": 7,
+      "checkedElements": 414,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 1,
+      "checkedElements": 623,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 2,
+      "checkedElements": 680,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 3,
+      "checkedElements": 908,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 4,
+      "checkedElements": 541,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 5,
+      "checkedElements": 831,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 6,
+      "checkedElements": 1012,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 7,
+      "checkedElements": 1025,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 8,
+      "checkedElements": 854,
+      "maximumOverflow": 0
+    },
+    {
+      "surface": "staff",
+      "page": 9,
+      "checkedElements": 640,
+      "maximumOverflow": 0
+    }
+  ],
+  "staffDiagnostics": [
+    "第 43 小节音符过密；已单独排一行并缩小至 86%，完整显示全部音符。",
+    "第 53 小节音符过密；已单独排一行并缩小至 98%，完整显示全部音符。",
+    "第 54 小节音符过密；已单独排一行并缩小至 86%，完整显示全部音符。",
+    "第 55 小节音符过密；已单独排一行并缩小至 67%，完整显示全部音符。",
+    "第 56 小节音符过密；已单独排一行并缩小至 75%，完整显示全部音符。"
+  ],
+  "archiveMembers": [
+    "未命名曲_键盘谱（含元数据）.txt",
+    "未命名曲_数字谱（含元数据）.txt",
+    "未命名曲_数字谱.txt",
+    "未命名曲_原琴MIDI.mid",
+    "未命名曲_简谱-第1页.png",
+    "未命名曲_简谱-第2页.png",
+    "未命名曲_简谱-第3页.png",
+    "未命名曲_简谱-第4页.png",
+    "未命名曲_简谱-第5页.png",
+    "未命名曲_简谱-第6页.png",
+    "未命名曲_简谱-第7页.png",
+    "未命名曲_简谱.pdf",
+    "未命名曲_五线谱.pdf"
+  ],
+  "crossBarMidi81": [
+    [
+      0,
+      81,
+      11.333333333333334,
+      12.5
+    ]
+  ]
+}

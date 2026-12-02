@@ -167,11 +167,13 @@ try {
       assert(pageIndex === 0 ? page.labels.length > 0 : page.labels.length === 0,
         'instrument name must appear only on the first system of the document');
       for (const label of page.labels) {
-        assert(label.left >= -0.5 && label.right < 64, `label clipped or touching stave at ${row.contentScale}, piano=${row.piano}`);
+        const firstStaffLeft = Math.min(...page.systems[0].map(line => line.left));
+        assert(Math.abs(label.left - 64) < 1 && label.right + 1 < firstStaffLeft,
+          `label must align with later staves and clear the indented first staff at ${row.contentScale}, piano=${row.piano}`);
         assert(label.top >= 0 && label.bottom <= 1123, `label above or below paper at ${row.contentScale}`);
       }
       for (const brace of page.braces) {
-        assert(page.labels.every(label => label.right + 1 < brace.left),
+        assert(page.labels.every(label => label.bottom <= brace.top || label.top >= brace.bottom || label.right + 1 < brace.left),
           `shared piano label collided with brace at ${row.contentScale}`);
       }
       for (const staveLines of page.systems) {

@@ -110,7 +110,7 @@ try {
   assert.equal((await state()).selected, 1);
   await page.keyboard.press("n"); assert.equal((await state()).mode, "input", "staff N enters input");
   await page.keyboard.press("n"); assert.equal((await state()).mode, "select", "staff N exits to selection");
-  assert.equal(await page.locator(".staff-selected").first().evaluate(element => getComputedStyle(element).fill), "rgb(201, 182, 228)");
+  assert.equal(await page.locator(".staff-selected").first().evaluate(element => getComputedStyle(element).fill), "rgb(169, 141, 212)");
   const staffText = (await state()).text;
   for (const key of ["ArrowUp", "1", ".", "Delete"]) await page.keyboard.press(key);
   assert.equal((await state()).text, staffText, "staff selection mode cannot modify pitch/duration/delete");

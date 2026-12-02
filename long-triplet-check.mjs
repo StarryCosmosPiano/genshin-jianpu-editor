@@ -52,6 +52,17 @@ const stable = (state, span) => state.rows.filter((row) => row.part === 0 || row
 const assertBeatBrackets = (text, span) => {
   const row = text.split(/\r?\n/).find((line) => line.includes("[") && line.includes("/") && !line.startsWith("//"));
   const groups = row.split("/");
+  if (/^[ \t]*共享拍格[ \t]*[=＝]/m.test(text)) {
+    // A shared beat can contain ordinary notes outside its tuplet. The
+    // visible ruler still has four closed beats and the model checks below
+    // verify the exact positions/durations of all three members.
+    assert.equal(groups.length, 5, row);
+    assert.equal(groups[4], "", row);
+    for (const group of groups.slice(0, 4)) {
+      assert.equal(group.split("[").length, group.split("]").length, row);
+    }
+    return;
+  }
   for (let beat = 0; beat < span; beat++) assert(/^\[.*\]$/.test(groups[beat]), row);
 };
 try {

@@ -27,21 +27,28 @@ function choice(value: string, caption: string): HTMLOptionElement {
   return item;
 }
 
+function setDivisionValue(control: HTMLSelectElement, value: SlashDurationDivision | null): void {
+  // Preserve a generated fine value when loading a setting or applying a proposal.
+  if (value !== null && !DIVISIONS.includes(value)
+    && !Array.from(control.options).some(option => option.value === String(value))) {
+    control.append(choice(String(value), `${value} 分 · ${4 / value} 拍`));
+  }
+  control.value = value === null ? "" : String(value);
+}
+
 function divisionControl(value: SlashDurationDivision | null, own = false): HTMLSelectElement {
   const control = document.createElement("select");
   control.append(choice("", own ? "无自身时值" : "未指定"));
   for (const division of DIVISIONS) {
     control.append(choice(String(division), `${division} 分 · ${4 / division} 拍`));
   }
-  // Keep an existing generated fine value when the settings are reopened.
-  if (value === 128) control.append(choice("128", "128 分 · 0.03125 拍"));
-  control.value = value === null ? "" : String(value);
+  setDivisionValue(control, value);
   return control;
 }
 
 function divisionValue(control: HTMLSelectElement): SlashDurationDivision | null {
   const number = Number(control.value);
-  return number === 128 || DIVISIONS.includes(number as SlashDurationDivision) ? number as SlashDurationDivision : null;
+  return number === 128 || number === 256 || DIVISIONS.includes(number as SlashDurationDivision) ? number as SlashDurationDivision : null;
 }
 
 /** Draft controls remain user-owned after the import's first committed meter. */
@@ -283,8 +290,8 @@ export function showAddSlashesDialog(
       numberPlusMinusAsDurations: numberDurations.checked,
     });
     const applyProposal = (proposal: { symbolDurations: Record<string, SlashDurationDivision>; noteDivision: SlashDurationDivision | null; adjacentAsChord: boolean }): void => {
-      for (const [symbol, input] of symbols) input.value = proposal.symbolDurations[symbol] ? String(proposal.symbolDurations[symbol]) : "";
-      own.value = proposal.noteDivision === null ? "" : String(proposal.noteDivision);
+      for (const [symbol, input] of symbols) setDivisionValue(input, proposal.symbolDurations[symbol] ?? null);
+      setDivisionValue(own, proposal.noteDivision);
       adjacent.checked = proposal.adjacentAsChord;
     };
     let latest = convertAddSlashes(source.value, draft());

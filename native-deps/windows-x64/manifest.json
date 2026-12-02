@@ -1,0 +1,84 @@
+{
+  "platform": "windows-x64",
+  "onnxruntime": {
+    "version": "1.24.2",
+    "download_url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-win-x64-1.24.2.zip",
+    "release_metadata": "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v1.24.2",
+    "official_archive_sha256": "8e3e9c826375352e29cb2614fe44f3d7a4b0ff7b8028ad7a456af9d949a7e8b0",
+    "verification": "Archive SHA256 matched digest in Microsoft GitHub release asset metadata."
+  },
+  "visual_cpp_runtime": {
+    "version": "14.44.35211",
+    "download_url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+    "resolved_url": "https://download.visualstudio.microsoft.com/download/pr/990c720a-46ce-4dc7-87b9-c2eb615d34b9/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+    "archive_sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+    "extraction": "Original Microsoft redistributable Burn container -> packages/vcRuntimeMinimum_amd64/cab1.cab -> four required AMD64 DLLs; binary bytes unchanged."
+  },
+  "files": [
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140_1.dll",
+      "size": 35952,
+      "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d"
+    },
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140_1.dll",
+      "size": 49792,
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+    },
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-zh-CN.rtf",
+      "size": 18214,
+      "sha256": "a808b4933ce3b3e0893504dbef43ebf90b8b567f94bd6481b6315ed9141e1b11"
+    },
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140.dll",
+      "size": 557728,
+      "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"
+    },
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140.dll",
+      "size": 124544,
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+    },
+    {
+      "path": "native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-en.rtf",
+      "size": 9235,
+      "sha256": "8099dc3cf9502c335da829e5c755948a12e3e6de490eb492a99deb673d883d8b"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime.dll",
+      "size": 14148680,
+      "sha256": "114947d633e6844ce3c4b51ef6678f776628571d08a5763859c61642c8dcca9c"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime.lib",
+      "size": 2124,
+      "sha256": "2ec547a0e0e655fd60d549d23a3155a3ec47217f92de32e84df51866175a51ff"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/VERSION_NUMBER",
+      "size": 8,
+      "sha256": "c3dc7b35ecfe0c875050c091e983328b1b45634cff70396daf316ab33d7f25b9"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/Privacy.md",
+      "size": 2490,
+      "sha256": "bfb7712b075f3f07e3ebee5dc2a296d1de32dbf71ad28663f73d1538cb6c3b08"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/ThirdPartyNotices.txt",
+      "size": 331175,
+      "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime_providers_shared.dll",
+      "size": 22048,
+      "sha256": "c10763a3764f5c292072533560c341565be64f38fd2807ed5035cd177d3bbb26"
+    },
+    {
+      "path": "native-deps/windows-x64/onnxruntime-1.24.2/LICENSE",
+      "size": 1094,
+      "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+    }
+  ]
+}

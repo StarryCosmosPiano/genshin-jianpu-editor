@@ -57,11 +57,37 @@ interface AudioBank {
   ready: Promise<void>;
 }
 
+function createSamplerContext() {
+  // Keep the decoded instruments across plays. Track their individual Web Audio
+  // sources so a transport stop can cut even a voice with a future note-off.
+  class SamplerContext extends AudioContext {
+    private readonly sources = new Set<AudioBufferSourceNode>();
+
+    override createBufferSource(): AudioBufferSourceNode {
+      const source = super.createBufferSource();
+      this.sources.add(source);
+      source.addEventListener("ended", () => this.sources.delete(source), { once: true });
+      return source;
+    }
+
+    stopSamples(): void {
+      for (const source of this.sources) {
+        source.disconnect();
+        try { source.stop(); } catch (error) {
+          // A failed sampler start may have allocated a source without starting it.
+          if (!(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+        }
+      }
+      this.sources.clear();
+    }
+  }
+  return new SamplerContext();
+}
+
 export class ScorePlayer {
   state: PlayState = "stopped";
 
-  private ctx: AudioContext | null = null;
-  private instruments: Smplr[] = [];
+  private ctx: ReturnType<typeof createSamplerContext> | null = null;
   private useNative = false;
   private raf = 0;
   private startCtxTime = 0; // AudioContext time at note t=0 (sampler)
@@ -94,7 +120,7 @@ export class ScorePlayer {
 
   private audioContext(): AudioContext {
     if (!this.ctx || this.ctx.state === "closed") {
-      const ctx = new AudioContext();
+      const ctx = createSamplerContext();
       this.ctx = ctx;
       ctx.addEventListener("statechange", () => {
         if (ctx !== this.ctx) return;
@@ -113,7 +139,6 @@ export class ScorePlayer {
     if (this.bank && this.bank.context === ctx && this.bank.bytes === sf2?.bytes && this.bank.mapping === mapping) return this.bank;
     this.stopAudition();
     if (this.bank) {
-      if (this.instruments === this.bank.instruments) this.instruments = [];
       for (const instrument of this.bank.instruments) instrument.dispose();
     }
     const bank: AudioBank = { context: ctx, bytes: sf2?.bytes, mapping, instruments: [], byPart: [], ready: Promise.resolve() };
@@ -270,8 +295,6 @@ export class ScorePlayer {
           velocity: Math.max(1, Math.round(100 * partGain(opts, n.part))),
         });
       }
-      this.ctx = ctx;
-      this.instruments = bank.instruments;
       this.startCtxTime = base;
     }
 
@@ -329,10 +352,12 @@ export class ScorePlayer {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
     }
-    for (const instrument of this.instruments) {
+    for (const instrument of this.bank?.instruments ?? []) {
+      // smplr keeps future notes in a separate queue from its dispatched voices.
+      instrument.scheduler.stop();
       instrument.stop();
     }
-    this.instruments = [];
+    this.ctx?.stopSamples();
     if (this.useNative) {
       void import("@tauri-apps/api/core").then(({ invoke }) => invoke("midi_stop_cmd")).catch(() => {});
     }

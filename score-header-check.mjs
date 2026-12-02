@@ -194,6 +194,7 @@ try {
   await page.evaluate(() => { window.__settingsTask = window.__app.showScoreSettings(); });
   const inspector = page.locator('#inspector-pane[data-inspector-id="score"]');
   await inspector.waitFor();
+  await inspector.getByRole("tab", { name: "谱型与声部", exact: true }).click();
   const instrument = inspector.locator("label").filter({ hasText: "多声部乐器名称" }).locator("input");
   await instrument.fill("尚未应用的乐器草稿");
   const beforeHeaderEdit = await page.evaluate(headerState);
@@ -203,8 +204,8 @@ try {
   await dialog.locator('[name="composer"]').fill("面板同步作曲");
   await dialog.locator('button[data-action="apply"]').click();
   await dialog.waitFor({ state: "detached" });
-  const metadata = inspector.locator("details").filter({ hasText: "标题与署名" });
-  await metadata.evaluate((node) => { node.open = true; });
+  await inspector.getByRole("tab", { name: "基本", exact: true }).click();
+  const metadata = inspector.getByRole("tabpanel", { name: "基本", exact: true });
   assert(await metadata.locator("label").filter({ hasText: "标题" }).first().locator("input").inputValue() === "面板同步标题",
     "Open settings title did not synchronize");
   assert(await metadata.locator("label").filter({ hasText: "作曲" }).locator("input").inputValue() === "面板同步作曲",
@@ -213,21 +214,18 @@ try {
 
   const titleDraft = metadata.locator("label").filter({ hasText: "标题" }).first().locator("input");
   const composerDraft = metadata.locator("label").filter({ hasText: "作曲" }).locator("input");
+  const waitForTitleDraft = async value => page.waitForFunction(
+    ([input, expected]) => input.value === expected, [await titleDraft.elementHandle(), value]);
   await page.evaluate(() => window.__app.undoEdit());
   await page.waitForFunction((value) => window.__app.painter.score.title === value, beforeHeaderEdit.title);
-  await page.waitForFunction((value) => document.querySelector('#inspector-pane details input')
-    && [...document.querySelectorAll('#inspector-pane details')]
-      .find((node) => node.textContent.includes("标题与署名"))
-      ?.querySelector("label input")?.value === value, beforeHeaderEdit.title);
+  await waitForTitleDraft(beforeHeaderEdit.title);
   assert(await titleDraft.inputValue() === beforeHeaderEdit.title
     && await composerDraft.inputValue() === beforeHeaderEdit.composer,
   "Undo did not restore open settings metadata fields");
   assert(await instrument.inputValue() === "尚未应用的乐器草稿", "Undo overwrote unrelated settings draft");
   await page.evaluate(() => window.__app.redoEdit());
   await page.waitForFunction(() => window.__app.painter.score.title === "面板同步标题");
-  await page.waitForFunction(() => [...document.querySelectorAll('#inspector-pane details')]
-    .find((node) => node.textContent.includes("标题与署名"))
-    ?.querySelector("label input")?.value === "面板同步标题");
+  await waitForTitleDraft("面板同步标题");
   assert(await titleDraft.inputValue() === "面板同步标题"
     && await composerDraft.inputValue() === "面板同步作曲",
   "Redo did not restore open settings metadata fields");

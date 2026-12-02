@@ -2,7 +2,8 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { chromium } from "playwright";
+import { launchSaveCheckBrowser } from "./browser-save-test-helpers.mjs";
+import { installOfflinePianoSample } from "./browser-test-helpers.mjs";
 
 const root = join(process.cwd(), "dist");
 const mime = {
@@ -23,8 +24,9 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((resolve) => server.listen(0, resolve));
 const port = server.address().port;
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await launchSaveCheckBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+await installOfflinePianoSample(page);
 const errors = [];
 page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
 page.on("pageerror", (error) => errors.push(error.message));
@@ -1557,7 +1559,7 @@ E.../F.../G.../A.../
     throw new Error(`keyboard TXT annotations are not visible/persistent: ${JSON.stringify(slashAnnotationState)}`);
   }
 
-  // A TXT triplet divides the undotted value already under the cursor.
+  // A TXT triplet divides the entire selected value under the cursor.
   // The toolbar value is deliberately different here: it must neither resize
   // the source note nor pull a following attack into the new triplet.  The
   // source attack becomes member one and the two exposed members are rests.
@@ -1599,12 +1601,11 @@ E.../F.../G.../A.../
         .includes(String.fromCharCode(0xe883)),
     };
   });
-  // B... is a dotted eighth: remove the dot, then divide its eighth-note
-  // span into three written sixteenths. The released dot stays silent.
+  // The dotted eighth occupies 3/4 of a quarter. Each of its three cells lasts 1/4.
   if (Math.abs(slashTripletHit.sourceDuration - 0.75) > 1e-8) {
     throw new Error(`keyboard TXT dotted-eighth fixture changed: ${slashTripletHit.sourceDuration}`);
   }
-  const memberDuration = 1 / 6;
+  const memberDuration = 1 / 4;
   const expectedTriplet = [1, 1 + memberDuration, 1 + memberDuration * 2];
   const expectedDurations = [memberDuration, memberDuration, memberDuration];
   if (slashTripletState.count !== 3
@@ -1707,7 +1708,7 @@ E.../F.../G.../A.../
     || !slashMeterState.glyphText.includes("4")) {
     throw new Error(`keyboard TXT meter annotation is not visible/persistent: ${JSON.stringify(slashMeterState)}`);
   }
-  const visibleRulerAlignment = await page.evaluate(() => {
+  const visibleRulerAlignment = await page.evaluate(async () => {
     const app = window.__app;
     const svg = document.querySelector("#score-pane svg");
     const measureIndex = app._input.cursor?.measureIndex ?? 0;
@@ -1725,18 +1726,27 @@ E.../F.../G.../A.../
       tick: anchor.tick,
       x: new DOMPoint(anchor.x, 0).matrixTransform(matrix).x,
     })) : [];
-    const caret = document.querySelector(".score-input-caret")?.getBoundingClientRect();
-    const cursorTick = app._input.cursor?.offset.toFloat();
-    const expected = anchors.find((anchor) =>
-      cursorTick !== undefined && Math.abs(anchor.tick - cursorTick) < 1e-8);
+    const caretCenter = () => {
+      const rect = document.querySelector(".score-input-caret")?.getBoundingClientRect();
+      return rect ? (rect.left + rect.right) / 2 : Number.NaN;
+    };
+    const ink = document.querySelector(".input-focused")?.getBoundingClientRect();
+    const noteCaretError = ink ? Math.abs(caretCenter() - (ink.left + ink.right) / 2) : null;
+    // A focused dotted glyph has its own visual center. Test the ruler caret on
+    // the next sixteenth, where the sustained note has no written attack.
+    const empty = anchors.find(anchor => Math.abs(anchor.tick - 0.25) < 1e-8);
+    const moved = await app.executeScoreCommand({ type: "set-position",
+      position: { partIndex: 0, measureIndex, offset: "1/4" } });
+    const cursor = app.getScoreEditorState().cursor;
     return {
       tickErrors: anchors.map((anchor, index) => Math.abs(anchor.x - (ticks[index] ?? Number.NaN))),
-      caretError: caret && expected
-        ? Math.abs((caret.left + caret.right) / 2 - expected.x)
-        : null,
+      noteCaretError,
+      caretError: moved && empty && cursor?.offset === "1/4" && cursor.target === "ghost"
+        ? Math.abs(caretCenter() - empty.x) : null,
     };
   });
-  if (visibleRulerAlignment.caretError === null || visibleRulerAlignment.caretError > 2.5
+  if (!Number.isFinite(visibleRulerAlignment.noteCaretError) || visibleRulerAlignment.noteCaretError > 2.5
+    || !Number.isFinite(visibleRulerAlignment.caretError) || visibleRulerAlignment.caretError > 2.5
     || visibleRulerAlignment.tickErrors.some((error) => !Number.isFinite(error) || error > 1.5)) {
     throw new Error(`input cursor is not using the visible ruler coordinates: ${JSON.stringify(visibleRulerAlignment)}`);
   }
@@ -2432,8 +2442,8 @@ KeyAndMeters = {1=C,4/4}\r
 
   // Inside a 3:2 container the duration toolbar represents written values,
   // while the score stores their compressed actual spans. Exercise the real
-  // keyboard path for both document formats: 16 -> 32 -> 16 -> 8 -> dotted
-  // 8, then one further 16th must leave the bracket as an ordinary tie.
+  // keyboard path for within-group written values, ties across members and
+  // the ordinary tied tail. TXT below also verifies its configured minimum.
   const selectTupletRoot = async () => {
     const point = await page.evaluate(() => {
       const app = window.__app;
@@ -2457,8 +2467,18 @@ KeyAndMeters = {1=C,4/4}\r
     const members = tuplet ? entries.filter((entry) =>
       entry.notes.some((note) => note.tuplet === tuplet)) : [];
     const continuation = rootNote?.tieNext?.chord ?? null;
+    const chain = [];
+    const seen = new Set();
+    let previous = null;
+    for (let note = rootNote; note; note = note.tieNext) {
+      if (seen.has(note) || note.tiePrev !== previous) throw new Error("Invalid tuplet resize tie endpoints");
+      seen.add(note);
+      chain.push([String(note.chord.position), String(note.chord.duration), note.chord.beams,
+        note.chord.dot, note.tuplet === tuplet, note.pitch]);
+      previous = note;
+    }
     return {
-      duration: root?.duration?.toFloat() ?? null,
+      chain, duration: root?.duration?.toFloat() ?? null,
       beams: root?.beams ?? null,
       dot: root?.dot ?? null,
       members: members.length,
@@ -2502,12 +2522,15 @@ KeyAndMeters = {1=C,4/4}\r
     if (Math.abs((state.duration ?? -1) - 1 / 6) > 1e-8 || state.beams !== 2 || state.dot !== 0) {
       throw new Error(`${label}: global 64th value changed the triplet member step: ${JSON.stringify(state)}`);
     }
-    await page.evaluate(() => window.__app.setInputDurationDivision(8));
+    const splitStart = state.text;
+    // A small toolbar step stays within the group and uses a single longer
+    // written note. Keep verifying both the eighth and its augmentation dot.
+    await page.evaluate(() => window.__app.setInputDurationDivision(32));
     await page.keyboard.press("Control+ArrowRight");
     await page.waitForTimeout(180);
     state = await inspectTupletResize();
     if (Math.abs((state.duration ?? -1) - 1 / 3) > 1e-8 || state.beams !== 1 || state.dot !== 0) {
-      throw new Error(`${label}: global eighth value changed the fixed 16th-triplet step: ${JSON.stringify(state)}`);
+      throw new Error(`${label}: two 16ths did not merge into an eighth: ${JSON.stringify(state)}`);
     }
     await page.keyboard.press("Control+ArrowRight");
     await page.waitForTimeout(180);
@@ -2515,14 +2538,25 @@ KeyAndMeters = {1=C,4/4}\r
     if (Math.abs((state.duration ?? -1) - 1 / 2) > 1e-8 || state.beams !== 1 || state.dot !== 1) {
       throw new Error(`${label}: three 16ths did not merge into a dotted eighth: ${JSON.stringify(state)}`);
     }
-    const beforeOutsideState = state;
-    await page.keyboard.press("Control+ArrowRight");
-    await page.waitForTimeout(180);
-    state = await inspectTupletResize();
-    if (Math.abs((state.duration ?? -1) - 1 / 2) > 1e-8
-      || state.continuationDuration !== null || state.tied
-      || state.text !== beforeOutsideState.text) {
-      throw new Error(`${label}: a full triplet was extended outside its bracket: ${JSON.stringify({ beforeOutsideState, state })}`);
+    // An eighth-sized request reaches the group edge. Within the bracket
+    // each step occupies a 1/6 cell, then the next step uses an ordinary 1/2.
+    await page.evaluate(text => {
+      window.__app.setText(text);
+      window.__app.setInputDurationDivision(8);
+    }, splitStart);
+    await selectTupletRoot();
+    const expected = [["0", "1/6", 2, 0, true, 60]];
+    for (const cell of [
+      ["1/6", "1/6", 2, 0, true, 60], ["1/3", "1/6", 2, 0, true, 60],
+      ["1/2", "1/2", 1, 0, false, 60],
+    ]) {
+      await page.keyboard.press("Control+ArrowRight");
+      await page.waitForTimeout(180);
+      expected.push(cell);
+      state = await inspectTupletResize();
+      if (state.members !== 3 || JSON.stringify(state.chain) !== JSON.stringify(expected)) {
+        throw new Error(`${label}: resize crossed the wrong cell or changed a tie: ${JSON.stringify(state)}`);
+      }
     }
     return state;
   };

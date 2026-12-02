@@ -150,7 +150,7 @@ try {
       entry.position.toString() === "0" && entry.notes?.some((note) => !note.rest));
     app._input.setCursor(app.painter.score, { partIndex: 1, measureIndex: 0,
       offset: first.position, division: 16, lane: "rest" }, first.notes[0].pitch);
-    app.addInputTriplet(app._input.cursor);
+    if (!app.addInputTuplet(app._input.cursor, 3)) throw new Error("triplet fixture was not created");
   }, keyboard);
   await page.waitForTimeout(250);
   const diagnostics = await page.evaluate(() => window.__app._slashTimingDiagnostics

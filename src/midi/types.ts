@@ -140,6 +140,13 @@ export interface MidiImportOptions {
    * this off so off-beat values are split at readable metrical boundaries.
    */
   preserveSourceRhythmSpelling?: boolean;
+  /**
+   * Faithful piano import: retain each source note occurrence and its own
+   * exact onset/release, without gesture inference, chord-tail averaging,
+   * overlap clipping or duplicate removal. Unsupported written timing fails
+   * explicitly instead of silently quantizing the source.
+   */
+  preserveIndependentNoteEnds?: boolean;
 }
 
 export interface MidiImportSummary {
@@ -155,6 +162,11 @@ export interface MidiImportSummary {
   simplifiedOverlaps: number;
   ignoredEvents: number;
   warnings: string[];
+  /** Present only for faithful import; notation pads the final measure. */
+  preserveIndependentNoteEnds?: boolean;
+  sourceEndQuarter?: number;
+  notationEndQuarter?: number;
+  trailingPaddingQuarter?: number;
 }
 
 export interface MidiImportResult {

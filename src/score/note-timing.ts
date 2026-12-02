@@ -185,6 +185,10 @@ const WRITTEN_DURATIONS: readonly WrittenDuration[] = [
   { value: new Fraction(1, 8), alignment: new Fraction(1, 8), beats: 1, beams: 3, dot: 0 },
   { value: new Fraction(3, 32), alignment: new Fraction(1, 8), beats: 1, beams: 4, dot: 1 },
   { value: new Fraction(1, 16), alignment: new Fraction(1, 16), beats: 1, beams: 4, dot: 0 },
+  ...[5, 6, 7, 8].flatMap(beams => [
+    { value: new Fraction(3, 2 ** (beams + 1)), alignment: new Fraction(1, 2 ** beams), beats: 1, beams, dot: 1 },
+    { value: new Fraction(1, 2 ** beams), alignment: new Fraction(1, 2 ** beams), beats: 1, beams, dot: 0 },
+  ]),
 ];
 
 function splitWrittenDuration(duration: Fraction): Fraction[] {
@@ -914,8 +918,9 @@ function isPlainMergeableRest(chord: Chord): boolean {
  * third sixteenth beginning on the next beat remains separate. Existing long
  * rests that already cross beats are left unchanged.
  */
-function normalizePartRestSpelling(part: Part): void {
+function normalizePartRestSpelling(part: Part, editedMeasures?: ReadonlySet<Measure>): void {
   for (const measure of part.measures) {
+    if (editedMeasures && !editedMeasures.has(measure)) continue;
     for (const entry of measure.entries) {
       if (entry instanceof Chord && isPlainMergeableRest(entry)) collapseRestNotes(entry);
     }
@@ -991,8 +996,8 @@ function normalizePartRestSpelling(part: Part): void {
 /** Canonicalize only ordinary rests, without rebuilding sounding tie chains.
  * This is safe for compact TXT scores whose independent voices and tuplets
  * have already been reconstructed by the slash-score parser. */
-export function normalizeScoreRestSpelling(score: Score): void {
-  for (const part of score.parts) normalizePartRestSpelling(part);
+export function normalizeScoreRestSpelling(score: Score, editedMeasures?: ReadonlySet<Measure>): void {
+  for (const part of score.parts) normalizePartRestSpelling(part, editedMeasures);
 }
 
 /**
@@ -1806,7 +1811,7 @@ export function resizeScoreNoteSegmentsWithRests(
 /** Ordinary JPW parentheses describe complete repeated chords. A partial
  * chord tie needs explicit note occurrences so an unselected tone cannot
  * inherit another member's duration when the text is opened again. */
-export function partNeedsExplicitNoteTies(part: Part): boolean {
+export function partNeedsExplicitNoteTies(part: Part, includeWholeBoundaryTies = true): boolean {
   return part.measures.some(measure => measure.entries.some(entry => {
     if (!(entry instanceof Chord)) return false;
     const tones = entry.notes.filter(note => !note.rest);
@@ -1817,6 +1822,12 @@ export function partNeedsExplicitNoteTies(part: Part): boolean {
       const others = destination.notes.filter(note => !note.rest);
       return linked.length !== tones.length || others.length !== tones.length
         || linked.some(note => note[direction]!.chord !== destination)
+        // A parenthesis starting on a group's first note is outside its
+        // opener in JPW syntax, even when the tie ends inside the group.
+        // TXT can express whole ties by their length without parentheses.
+        || linked.some(note => includeWholeBoundaryTies
+          ? note.tuplet !== null || note[direction]!.tuplet !== null
+          : note.tuplet !== null && note[direction]!.tuplet !== null && note.tuplet !== note[direction]!.tuplet)
         // Rebuilding a repeated chord from one spelling would overwrite a
         // continuation's local degree across a key change on the next save.
         || linked.some(note => note.number !== note[direction]!.number
@@ -1840,16 +1851,19 @@ export interface ExplicitNoteTie {
 }
 
 export function noteTieAnnotations(score: Score): ExplicitNoteTie[] {
-  const endpoint = (part: Part, note: Note): ExplicitNoteTieEndpoint => ({
-    measure: part.measures.indexOf(note.chord.measure), offset: note.chord.position.toString(),
-    pitch: note.pitch, occurrence: note.chord.notes.slice(0, note.chord.notes.indexOf(note))
-      .filter(other => !other.rest && other.pitch === note.pitch).length,
-  });
-  return score.parts.flatMap((part, partIndex) => !partNeedsExplicitNoteTies(part) ? []
-    : part.measures.flatMap(measure => measure.entries.flatMap(entry => !(entry instanceof Chord) ? []
+  return score.parts.flatMap((part, partIndex) => {
+    if (!partNeedsExplicitNoteTies(part)) return [];
+    const indexes = new Map(part.measures.map((measure, index) => [measure, index]));
+    const endpoint = (note: Note): ExplicitNoteTieEndpoint => ({
+      measure: indexes.get(note.chord.measure) ?? -1, offset: note.chord.position.toString(),
+      pitch: note.pitch, occurrence: note.chord.notes.slice(0, note.chord.notes.indexOf(note))
+        .filter(other => !other.rest && other.pitch === note.pitch).length,
+    });
+    return part.measures.flatMap(measure => measure.entries.flatMap(entry => !(entry instanceof Chord) ? []
       : entry.notes.flatMap(note => note.rest || !note.tieNext ? [] : [{
-        part: partIndex, from: endpoint(part, note), to: endpoint(part, note.tieNext),
-      }]))));
+        part: partIndex, from: endpoint(note), to: endpoint(note.tieNext),
+      }])));
+  });
 }
 
 /** Restore only exact, contiguous, one-to-one endpoints. Unknown or stale
@@ -2053,6 +2067,27 @@ function memberTimingDomain(state: MemberTimingPart, start: Fraction, end: Fract
     && overlapping[0].end.compareTo(end) >= 0 ? overlapping[0].tuplet : undefined;
 }
 
+/** Walk a written duration across successive ordinary and compressed regions. */
+function writtenMemberEnd(state: MemberTimingPart, start: Fraction, written: Fraction): Fraction {
+  let cursor = start;
+  let remaining = written;
+  const groups = [...state.tuplets].sort((a, b) => a.start.compareTo(b.start));
+  for (const group of groups) {
+    if (group.end.compareTo(cursor) <= 0) continue;
+    if (cursor.compareTo(group.start) < 0) {
+      const gap = group.start.minus(cursor);
+      if (remaining.compareTo(gap) <= 0) return cursor.plus(remaining);
+      remaining = remaining.minus(gap);
+      cursor = group.start;
+    }
+    const available = group.tuplet.writtenMemberDuration(group.end.minus(cursor));
+    if (remaining.compareTo(available) <= 0) return cursor.plus(group.tuplet.actualMemberDuration(remaining));
+    remaining = remaining.minus(available);
+    cursor = group.end;
+  }
+  return cursor.plus(remaining);
+}
+
 /** Build the smallest affected interval, split at every original boundary
  * and changed member endpoint. Equal pitches remain separate span identities. */
 function planMemberTimingCells(state: MemberTimingPart): {
@@ -2235,6 +2270,33 @@ function commitMemberTimingCells(state: MemberTimingPart,
   normalizePartRestSpelling(state.part);
 }
 
+/** Use the member planner for a single explicit resize when it crosses a
+ * tuplet edge. Inside one rhythm, existing rest/segment editing is retained. */
+export function resizeNoteAcrossTuplets(score: Score, partIndex: number, note: Note, delta: Fraction): NoteMemberTimingResult | null {
+  const part = score.parts[partIndex];
+  if (!part || delta.equals(ZERO)) return null;
+  const { root, duration } = tieChainRootAndDuration(note);
+  const end = root.absoluteTick.plus(duration);
+  const lower = delta.compareTo(ZERO) > 0 ? end : end.plus(delta);
+  const upper = delta.compareTo(ZERO) > 0 ? end.plus(delta) : end;
+  let member: Note | null = root;
+  const seen = new Set<Note>();
+  while (member && !seen.has(member)) {
+    seen.add(member);
+    if (member.tuplet !== root.tuplet) break;
+    member = member.tieNext;
+  }
+  // Five or more equal written cells do not always fit a single printed
+  // value. Keep exact tie segments during repeated one-cell extensions.
+  const crosses = member || (root.tuplet && root.tuplet.ratioNumerator !== 3) || part.measures.some(measure => measure.entries.some(entry =>
+    entry instanceof Chord && entry.duration && entry.notes.some(tone =>
+      (tone.tupletBegin && tone.absoluteTick.compareTo(lower) >= 0 && tone.absoluteTick.compareTo(upper) < 0)
+      || (tone.tupletEnd && tone.absoluteTick.plus(entry.duration!).compareTo(lower) >= 0
+        && tone.absoluteTick.plus(entry.duration!).compareTo(upper) < 0))));
+  if (!crosses) return null;
+  return editSameOnsetNoteTimings(score, [{partIndex, note, grace: false}], 'resize', delta);
+}
+
 /** Exact same-onset note-member timing. Planning is atomic; ordinary duration
  * limits alone are skipped. Other attacks, equal-pitch occurrences and every
  * unselected note's original start/end remain independent of chord slicing. */
@@ -2269,12 +2331,15 @@ export function editSameOnsetNoteTimings(score: Score, selections: readonly Note
     if (!first || !end) return fail('boundary');
     const tailTuplet = span.members[span.members.length - 1].note.tuplet;
     const sourceDomain = memberTimingDomain(state, span.oldStart, span.oldEnd);
-    if ((operation === 'move' || writtenDurationFor) && sourceDomain === undefined) return fail('incompatible-target');
-    const domain = operation === 'move' || writtenDurationFor ? sourceDomain : tailTuplet;
+    if (operation === 'move' && sourceDomain === undefined) return fail('incompatible-target');
+    const nextGroup = state.tuplets.find(group => group.start.compareTo(span.oldEnd) <= 0
+      && span.oldEnd.compareTo(group.end) < 0)?.tuplet ?? null;
+    // Positive steps use the cell immediately to the right of the release.
+    // At a bracket or barline that cell can belong to a different rhythm.
+    const domain = operation === 'move' ? sourceDomain : delta.compareTo(ZERO) > 0 ? nextGroup : tailTuplet;
     const wanted = writtenDurationFor?.(span.root);
     if (wanted && (!Number.isFinite(wanted.toFloat()) || wanted.compareTo(ZERO) <= 0)) return fail('boundary');
-    const step = wanted
-      ? (domain ? domain.actualMemberDuration(wanted) : wanted).minus(span.oldEnd.minus(span.oldStart))
+    const step = wanted ? writtenMemberEnd(state, span.oldStart, wanted).minus(span.oldEnd)
       : domain ? domain.actualMemberDuration(domain.writtenUnit ?? delta.timesInt(delta.compareTo(ZERO) < 0 ? -1 : 1))
         .timesInt(delta.compareTo(ZERO) < 0 ? -1 : 1) : delta;
     if (step.equals(ZERO)) continue;
@@ -2291,17 +2356,14 @@ export function editSameOnsetNoteTimings(score: Score, selections: readonly Note
       limited ||= Boolean(nextAttack && nextEnd.compareTo(nextAttack.oldStart) > 0);
       if (limited) return fail('boundary');
     } else if (step.compareTo(ZERO) > 0) {
-      const nextAttack = state.spans.filter(other => other !== span && other.oldStart.compareTo(span.oldStart) > 0
-        && other.oldStart.compareTo(span.oldEnd) >= 0).sort((a, b) => a.oldStart.compareTo(b.oldStart))[0];
-      limited ||= Boolean(nextAttack && nextEnd.compareTo(nextAttack.oldStart) > 0);
-      limited ||= memberTimingDomain(state, span.oldEnd, nextEnd) !== tailTuplet;
-      limited ||= state.chords.some(item => item.chord.rest && !isPlainMergeableRest(item.chord)
-        && !tailTuplet && item.start.compareTo(nextEnd) < 0 && item.end.compareTo(span.oldEnd) > 0);
-    } else {
-      // A resize cannot consume a complete tuplet domain or invent a binary
-      // tail at a non-binary boundary. The group itself stays fixed in time.
-      const removedDomain = memberTimingDomain(state, nextEnd, span.oldEnd);
-      limited ||= removedDomain !== tailTuplet;
+      const crossesGroup = sourceDomain === undefined || domain !== tailTuplet
+        || memberTimingDomain(state, span.oldStart, nextEnd) === undefined;
+      const nextAttack = state.spans.some(other => other !== span && other.oldStart.compareTo(span.oldStart) > 0
+        && other.oldStart.compareTo(span.oldEnd) >= 0 && other.oldStart.compareTo(nextEnd) < 0
+        && (!crossesGroup || other.root.pitch === span.root.pitch));
+      limited ||= nextAttack;
+      limited ||= state.chords.some(item => item.chord.rest && item.chord.notes.every(note => !note.tuplet)
+        && !isPlainMergeableRest(item.chord) && item.start.compareTo(nextEnd) < 0 && item.end.compareTo(span.oldEnd) > 0);
     }
     if (limited) { skipped++; continue; }
     span.start = nextStart;

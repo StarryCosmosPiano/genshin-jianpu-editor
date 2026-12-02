@@ -23,7 +23,12 @@ function contentKey(content: SaveContent): string {
 /** A save acknowledges the bytes captured for that write, never later edits. */
 export class DocumentSaveSession {
   private session = 0;
-  private baseline: string | null = null;
+  private baseline: Pick<SaveContent, "format" | "text"> | null = null;
+
+  get generation(): number { return this.session; }
+
+  /** A conversion can retire a file target without changing the undoable saved baseline. */
+  invalidateWrites(): void { this.session++; }
 
   capture(content: SaveContent): SaveSnapshot {
     const copy = structuredClone(content);
@@ -32,18 +37,20 @@ export class DocumentSaveSession {
 
   begin(content: SaveContent, savedContent: SaveContent | null = content): void {
     this.session++;
-    this.baseline = savedContent === null ? null : contentKey(savedContent);
+    this.baseline = savedContent && { format: savedContent.format, text: savedContent.text };
   }
 
   isDirty(content: SaveContent): boolean {
-    return this.baseline === null || this.baseline !== contentKey(content);
+    return this.baseline === null || this.baseline.format !== content.format || this.baseline.text !== content.text;
   }
 
   isCurrent(snapshot: SaveSnapshot): boolean { return snapshot.session === this.session; }
 
   acknowledge(snapshot: SaveSnapshot): boolean {
     if (!this.isCurrent(snapshot)) return false;
-    this.baseline = snapshot.key;
+    // The key was captured before the asynchronous write. Decode it once
+    // here so dirty checks can compare strings directly on every keystroke.
+    this.baseline = JSON.parse(snapshot.key) as Pick<SaveContent, "format" | "text">;
     return true;
   }
 }

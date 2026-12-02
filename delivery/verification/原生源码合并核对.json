@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "merged": [
+    "src-tauri/Cargo.toml",
+    "src-tauri/Cargo.lock",
+    "src-tauri/tauri.windows.conf.json",
+    "src-tauri/cross-build.conf.json",
+    "WINDOWS_BUILD.md",
+    "native-deps/windows-x64/",
+    "native-deps/licenses/"
+  ],
+  "cargoSemanticsMatchBuiltInput": true,
+  "nativeDependencyHashChecks": 13,
+  "preservedOriginalCargoLineEndings": true
+}

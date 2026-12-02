@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +25,8 @@ struct Manifest {
     version: u32,
     project_path: String,
     records: Vec<BackupRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_id: Option<String>,
     #[serde(default)]
     retired: Vec<BackupRecord>,
 }
@@ -87,13 +89,37 @@ fn project_directory(project_path: &str, create: bool) -> Result<(PathBuf, PathB
     let project = canonical_parent.join(name);
     let directory = canonical_parent.join(format!("{}.autosave", name.to_string_lossy()));
     check_path(&directory, true)?;
-    if directory.exists() {
-        if !fs::symlink_metadata(&directory).map_err(message)?.is_dir() { return Err("自动保存目标不是文件夹".into()); }
-    } else if create {
-        fs::create_dir(&directory).map_err(message)?;
+    if create && !directory.try_exists().map_err(message)? {
+        match fs::create_dir(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(message(error)),
+        }
+        // Another editor may have created the same project's directory.
         check_path(&directory, false)?;
     }
+    if directory.try_exists().map_err(message)? && !fs::symlink_metadata(&directory).map_err(message)?.is_dir() {
+        return Err("自动保存目标不是文件夹".into());
+    }
     Ok((project, directory))
+}
+
+// This file keeps its identity while manifest.json is replaced. The OS releases
+// its lock when a process exits, including after a failed write or an editor crash.
+fn lock_history(directory: &Path, writing: bool) -> Result<Option<File>, String> {
+    let path = directory.join(".history.lock");
+    check_path(&path, true)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if !metadata.is_file() => return Err("恢复历史锁不是普通文件".into()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !writing { return Ok(None); } // Read an older, possibly read-only backup directory.
+        }
+        Err(error) => return Err(message(error)),
+    }
+    let file = OpenOptions::new().read(true).write(writing).create(writing).open(path).map_err(message)?;
+    if writing { file.lock() } else { file.lock_shared() }.map_err(message)?;
+    Ok(Some(file))
 }
 
 fn record_path(directory: &Path, record: &BackupRecord, missing: bool) -> Result<PathBuf, String> {
@@ -106,25 +132,34 @@ fn record_path(directory: &Path, record: &BackupRecord, missing: bool) -> Result
     }
     let path = directory.join(file);
     check_path(&path, missing)?;
-    if path.exists() && !fs::symlink_metadata(&path).map_err(message)?.is_file() { return Err("恢复副本不是普通文件".into()); }
+    if path.try_exists().map_err(message)? && !fs::symlink_metadata(&path).map_err(message)?.is_file() { return Err("恢复副本不是普通文件".into()); }
     Ok(path)
 }
 
 fn load_manifest(project: &Path, directory: &Path) -> Result<Manifest, String> {
     let file = directory.join("manifest.json");
     check_path(&file, true)?;
-    if !file.exists() {
-        return Ok(Manifest { version: 1, project_path: project.to_string_lossy().into_owned(), records: vec![], retired: vec![] });
+    if !file.try_exists().map_err(message)? {
+        return Ok(Manifest { version: 1, project_path: project.to_string_lossy().into_owned(),
+            records: vec![], latest_id: None, retired: vec![] });
     }
     let metadata = fs::symlink_metadata(&file).map_err(message)?;
     if !metadata.is_file() || metadata.len() > 10_485_760 { return Err("恢复历史清单不是有效文件".into()); }
-    let manifest: Manifest = serde_json::from_slice(&fs::read(&file).map_err(message)?).map_err(message)?;
+    let mut manifest: Manifest = serde_json::from_slice(&fs::read(&file).map_err(message)?).map_err(message)?;
     if manifest.version != 1 || Path::new(&manifest.project_path) != project { return Err("恢复历史属于其他项目".into()); }
     let mut identities = std::collections::HashSet::new();
+    let mut missing = std::collections::HashSet::new();
     for record in manifest.records.iter().chain(manifest.retired.iter()) {
-        record_path(directory, record, true)?;
+        let path = record_path(directory, record, true)?;
+        if !path.try_exists().map_err(message)? { missing.insert(record.id.clone()); }
         if !identities.insert(&record.id) { return Err("恢复历史清单含重复版本".into()); }
     }
+    // A moved/deleted copy cannot serve as the oldest recovery point during retention.
+    manifest.records.retain(|record| !missing.contains(&record.id));
+    // Snapshot timestamps can arrive out of order. Older manifests had no commit ID and could
+    // still have the newest record appended at the end after an interrupted retention pass.
+    let latest_id = manifest.latest_id.as_ref();
+    manifest.records.sort_by_key(|record| (Some(&record.id) != latest_id, std::cmp::Reverse(record.created_at)));
     Ok(manifest)
 }
 
@@ -138,8 +173,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     check_path(parent, false)?;
     check_path(path, true)?;
     let temporary = parent.join(format!(".pending-{}.tmp", unique_id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(message)?;
     let operation = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(message)?;
         file.write_all(bytes).map_err(message)?;
         file.sync_all().map_err(message)?;
         drop(file);
@@ -156,11 +191,11 @@ fn store_manifest(directory: &Path, manifest: &Manifest) -> Result<(), String> {
 }
 
 fn retain(records: &[BackupRecord], now: u64, interval_ms: u64, maximum: usize) -> Vec<BackupRecord> {
-    let newest_id = records.last().map(|record| record.id.as_str());
+    let newest_id = records.first().map(|record| record.id.as_str());
     let mut kept: Vec<_> = records.iter().filter(|record| now.saturating_sub(record.created_at) <= DAY_MS).cloned().collect();
     kept.sort_by(|left, right| now.saturating_sub(left.created_at).cmp(&now.saturating_sub(right.created_at))
         .then_with(|| (Some(right.id.as_str()) == newest_id).cmp(&(Some(left.id.as_str()) == newest_id)))
-        .then_with(|| right.created_at.cmp(&left.created_at)).then_with(|| right.id.cmp(&left.id)));
+        .then_with(|| right.created_at.cmp(&left.created_at)));
     if maximum == 1 { kept.truncate(1); return kept; }
     while kept.len() > maximum {
         let positions: Vec<_> = kept.iter().map(|record| (now.saturating_sub(record.created_at) as f64 / interval_ms as f64).ln_1p()).collect();
@@ -180,9 +215,10 @@ pub fn autosave_write(project_path: String, bytes: Vec<u8>, created_at: u64, int
     let _lock = LOCK.lock().map_err(message)?;
     if interval_ms == 0 || max_versions == 0 { return Err("自动保存间隔和历史份数必须为正整数".into()); }
     let (project, directory) = project_directory(&project_path, true)?;
+    let _history = lock_history(&directory, true)?;
     let mut manifest = load_manifest(&project, &directory)?;
     let hash = format!("{:x}", Sha256::digest(&bytes));
-    if let Some(previous) = manifest.records.iter().max_by_key(|record| record.created_at).filter(|record| record.hash == hash) {
+    if let Some(previous) = manifest.records.first().filter(|record| record.hash == hash) {
         if let Ok(path) = record_path(&directory, previous, false) {
             if let Ok(existing) = fs::read(path) {
                 if format!("{:x}", Sha256::digest(&existing)) == hash {
@@ -196,7 +232,8 @@ pub fn autosave_write(project_path: String, bytes: Vec<u8>, created_at: u64, int
     let record = BackupRecord { file_name: format!("backup-{}-{}.{}", created_at, id, extension), id, created_at, hash };
     let destination = record_path(&directory, &record, true)?;
     atomic_write(&destination, &bytes)?;
-    manifest.records.push(record.clone());
+    manifest.records.insert(0, record.clone());
+    manifest.latest_id = Some(record.id.clone());
     // Publish a durable recovery point before considering any old-file deletion.
     if let Err(error) = store_manifest(&directory, &manifest) {
         if record_path(&directory, &record, false).is_ok() { let _ = fs::remove_file(&destination); }
@@ -216,7 +253,7 @@ pub fn autosave_write(project_path: String, bytes: Vec<u8>, created_at: u64, int
         let result = (|| {
             check_path(&directory, false)?;
             let file = record_path(&directory, old, true)?;
-            if file.exists() { fs::remove_file(file).map_err(message)?; }
+            if file.try_exists().map_err(message)? { fs::remove_file(file).map_err(message)?; }
             Ok::<(), String>(())
         })();
         if let Err(error) = result { remaining.push(old.clone()); errors.push(error); }
@@ -231,18 +268,17 @@ pub fn autosave_write(project_path: String, bytes: Vec<u8>, created_at: u64, int
 pub fn autosave_list(project_path: String) -> Result<Vec<BackupRecord>, String> {
     let _lock = LOCK.lock().map_err(message)?;
     let (project, directory) = project_directory(&project_path, false)?;
-    if !directory.exists() { return Ok(vec![]); }
-    let mut manifest = load_manifest(&project, &directory)?;
-    manifest.records.retain(|record| directory.join(&record.file_name).is_file());
-    manifest.records.sort_by(|left, right| right.created_at.cmp(&left.created_at).then_with(|| right.id.cmp(&left.id)));
-    Ok(manifest.records)
+    if !directory.try_exists().map_err(message)? { return Ok(vec![]); }
+    let _history = lock_history(&directory, false)?;
+    Ok(load_manifest(&project, &directory)?.records)
 }
 
 #[tauri::command]
 pub fn autosave_read(project_path: String, id: String) -> Result<Vec<u8>, String> {
     let _lock = LOCK.lock().map_err(message)?;
     let (project, directory) = project_directory(&project_path, false)?;
-    if !directory.exists() { return Err("没有找到恢复历史".into()); }
+    if !directory.try_exists().map_err(message)? { return Err("没有找到恢复历史".into()); }
+    let _history = lock_history(&directory, false)?;
     let manifest = load_manifest(&project, &directory)?;
     let record = manifest.records.iter().find(|record| record.id == id).ok_or("没有找到所选历史版本")?;
     let path = record_path(&directory, record, false)?;
@@ -287,7 +323,7 @@ mod tests {
         let mut records = vec![];
         for tick in 1..=1440 {
             let now = tick * 120_000;
-            records.push(BackupRecord { id: format!("{:x}", tick), file_name: "unused.txt".into(), created_at: now, hash: String::new() });
+            records.insert(0, BackupRecord { id: format!("{:x}", tick), file_name: "unused.txt".into(), created_at: now, hash: String::new() });
             records = retain(&records, now, 120_000, 10);
             assert!(records.len() <= 10);
             assert_eq!(records[0].created_at, now);
@@ -313,11 +349,159 @@ mod tests {
         assert_eq!(autosave_read(project, second.records[0].id.clone()).unwrap(), b"second");
     }
     #[test]
+    fn a_missing_oldest_copy_does_not_evict_the_remaining_valid_backup() {
+        let root = Sandbox::new();
+        let project = root.project();
+        let first = autosave_write(project.clone(), b"first".to_vec(), 120_000, 120_000, 2).unwrap();
+        let (_, directory) = project_directory(&project, false).unwrap();
+        autosave_write(project.clone(), b"second".to_vec(), 240_000, 120_000, 2).unwrap();
+        let moved = root.0.join("saved-elsewhere.txt");
+        fs::rename(directory.join(&first.records[0].file_name), &moved).unwrap();
+        let third = autosave_write(project.clone(), b"third".to_vec(), 360_000, 120_000, 2).unwrap();
+        let listed = autosave_list(project.clone()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(third.records.len(), listed.len());
+        assert_eq!(autosave_read(project.clone(), listed[0].id.clone()).unwrap(), b"third");
+        assert_eq!(autosave_read(project.clone(), listed[1].id.clone()).unwrap(), b"second");
+        assert_eq!(fs::read(moved).unwrap(), b"first");
+        assert_eq!(fs::read(project).unwrap(), b"formal");
+    }
+    #[test]
+    fn equal_timestamps_compare_against_the_last_committed_bytes() {
+        let root = Sandbox::new();
+        let project = root.project();
+        let mut last_id = String::new();
+        for (index, bytes) in [b"first".as_slice(), b"second", b"first", b"first"].into_iter().enumerate() {
+            let result = autosave_write(project.clone(), bytes.to_vec(), 1000, 1000, 4).unwrap();
+            assert_eq!(result.records.len(), (index + 1).min(3));
+            let id = &result.records[0].id;
+            assert_eq!(*id == last_id, index == 3);
+            assert_eq!(autosave_read(project.clone(), id.clone()).unwrap(), bytes);
+            assert_eq!(autosave_list(project.clone()).unwrap()[0].id, *id);
+            last_id = id.clone();
+        }
+    }
+
+    #[test]
+    fn legacy_history_can_be_read_without_creating_a_lock_file() {
+        let root = Sandbox::new();
+        let project = root.project();
+        autosave_write(project.clone(), b"first".to_vec(), 1000, 1000, 2).unwrap();
+        let result = autosave_write(project.clone(), b"saved".to_vec(), 2000, 1000, 2).unwrap();
+        let (_, directory) = project_directory(&project, false).unwrap();
+        let path = directory.join("manifest.json");
+        let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("latest_id");
+        // Older first-stage manifests appended the newest copy before publishing the retention order.
+        legacy["records"].as_array_mut().unwrap().reverse();
+        fs::write(path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let lock = directory.join(".history.lock");
+        if lock.exists() { fs::rename(&lock, root.0.join("unused-lock")).unwrap(); }
+        let list = autosave_list(project.clone()).unwrap();
+        assert_eq!(list[0].id, result.records[0].id);
+        assert_eq!(autosave_read(project.clone(), list[0].id.clone()).unwrap(), b"saved");
+        assert!(!lock.exists());
+        let same = autosave_write(project, b"saved".to_vec(), 3000, 1000, 3).unwrap();
+        assert_eq!(same.records.len(), 2);
+        assert_eq!(same.records[0].id, result.records[0].id);
+    }
+
+    #[test]
+    fn out_of_order_snapshot_times_keep_the_last_commit_even_at_capacity_one() {
+        for limit in [1, 4] {
+            let root = Sandbox::new();
+            let project = root.project();
+            let first = autosave_write(project.clone(), b"A".to_vec(), 9000, 1000, limit).unwrap();
+            let second = autosave_write(project.clone(), b"B".to_vec(), 1000, 1000, limit).unwrap();
+            assert_eq!(second.records.len(), 2.min(limit));
+            let latest = autosave_list(project.clone()).unwrap().remove(0);
+            assert_eq!(latest.id, second.records[0].id);
+            assert_eq!(latest.created_at, 1000);
+            assert_eq!(autosave_read(project.clone(), latest.id.clone()).unwrap(), b"B");
+            let retry = autosave_write(project.clone(), b"B".to_vec(), 9100, 1000, limit).unwrap();
+            assert_eq!(retry.records.len(), second.records.len());
+            assert_eq!(retry.records[0].id, latest.id);
+            let third = autosave_write(project.clone(), b"A".to_vec(), 9200, 1000, limit).unwrap();
+            assert_eq!(third.records.len(), 3.min(limit));
+            assert_ne!(third.records[0].id, first.records[0].id);
+            assert_eq!(autosave_read(project, third.records[0].id.clone()).unwrap(), b"A");
+        }
+    }
+
+    #[test]
+    fn independent_editors_keep_concurrent_revisions() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        const PROJECT: &str = "YUANQIN_AUTOSAVE_TEST_PROJECT";
+        const WORKER: &str = "YUANQIN_AUTOSAVE_TEST_WORKER";
+        const COUNT: usize = 4;
+        if let (Some(project), Ok(worker)) = (std::env::var_os(PROJECT), std::env::var(WORKER)) {
+            let project = PathBuf::from(project);
+            let root = project.parent().unwrap();
+            assert_eq!(root.parent(), Some(fs::canonicalize(std::env::temp_dir()).unwrap().as_path()));
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with("jpeditor-backup-test-"));
+            let worker: usize = worker.parse().unwrap();
+            assert!(worker < COUNT);
+            assert_eq!(fs::read(&project).unwrap(), b"formal");
+            fs::write(root.join(format!("ready-{worker}")), b"ready").unwrap();
+            for index in 0..COUNT {
+                let revision = format!("{worker}-{index}");
+                let result = autosave_write(project.to_string_lossy().into_owned(), revision.into_bytes(),
+                    (worker * COUNT + index) as u64, 1000, COUNT * COUNT).unwrap();
+                assert!(result.warning.is_none());
+            }
+            return;
+        }
+
+        let root = Sandbox::new();
+        let project = root.project();
+        let (_, directory) = project_directory(&project, true).unwrap();
+        let held = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(directory.join(".history.lock")).unwrap();
+        held.lock().unwrap();
+        let children: Vec<_> = (0..COUNT).map(|worker| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "autosave::tests::independent_editors_keep_concurrent_revisions"])
+                .env(PROJECT, &project).env(WORKER, worker.to_string())
+                .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+        }).collect();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let all_ready = loop {
+            if (0..COUNT).all(|worker| root.0.join(format!("ready-{worker}")).exists()) { break true; }
+            if Instant::now() >= deadline { break false; }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let published_early = directory.join("manifest.json").exists();
+        drop(held);
+        let outputs: Vec<_> = children.into_iter().map(|child| child.wait_with_output().unwrap()).collect();
+        assert!(all_ready, "backup writer did not reach the shared lock");
+        assert!(!published_early, "a writer changed history while another editor held its lock");
+        for output in outputs {
+            assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        let records = autosave_list(project.clone()).unwrap();
+        assert_eq!(records.len(), COUNT * COUNT);
+        let mut revisions = std::collections::HashSet::new();
+        for record in records {
+            revisions.insert(String::from_utf8(autosave_read(project.clone(), record.id).unwrap()).unwrap());
+        }
+        for worker in 0..COUNT {
+            for index in 0..COUNT { assert!(revisions.contains(&format!("{worker}-{index}"))); }
+        }
+        assert_eq!(fs::read(project).unwrap(), b"formal");
+    }
+
+    #[test]
     fn invalid_paths_and_corrupt_manifest_are_not_deleted() {
         let root = Sandbox::new();
         assert!(project_directory("relative.txt", true).is_err());
-        let parent = root.0.join("..\u{002f}outside.txt");
-        assert!(project_directory(parent.to_str().unwrap(), true).is_err());
+        let child = root.0.join("nested");
+        fs::create_dir(&child).unwrap();
+        // PathBuf::join can normalize '..' on canonical Windows paths before the command sees it.
+        let separator = std::path::MAIN_SEPARATOR;
+        let input = format!("{}{separator}..{separator}outside.txt", child.display());
+        assert!(project_directory(&input, true).is_err());
+        assert!(!root.0.join("outside.txt.autosave").exists());
         let project = root.project();
         let first = autosave_write(project.clone(), b"first".to_vec(), 120_000, 120_000, 1).unwrap();
         let (path, directory) = project_directory(&project, false).unwrap();
@@ -347,6 +531,10 @@ mod tests {
         let first = autosave_write(project.clone(), b"first".to_vec(), 120_000, 120_000, 1).unwrap();
         let (_, directory) = project_directory(&project, false).unwrap();
         let manifest = directory.join("manifest.json");
+        let original_bytes = fs::read(&manifest).unwrap();
+        let file_names = || fs::read_dir(&directory).unwrap()
+            .map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
+        let original_names = file_names();
         let original = fs::metadata(&manifest).unwrap().permissions();
         let mut read_only = original.clone();
         read_only.set_readonly(true);
@@ -354,6 +542,9 @@ mod tests {
         let result = autosave_write(project.clone(), b"second".to_vec(), DAY_MS * 2, 120_000, 1);
         fs::set_permissions(&manifest, original).unwrap();
         assert!(result.is_err());
+        assert_eq!(fs::read(&manifest).unwrap(), original_bytes);
+        assert_eq!(file_names(), original_names);
+        assert_eq!(fs::read(&project).unwrap(), b"formal");
         assert!(directory.join(&first.records[0].file_name).exists());
         assert_eq!(autosave_read(project, first.records[0].id.clone()).unwrap(), b"first");
     }

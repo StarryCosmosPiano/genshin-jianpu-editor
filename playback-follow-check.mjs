@@ -61,7 +61,7 @@ try {
     const events = [], states = [];
     const player = new window.__Player(() => {}, state => states.push(state));
     player.loadSf2Instruments = async (_ctx, _options, loaded) => {
-      const instrument = { start(event) { events.push(event); }, stop() {}, dispose() {} };
+      const instrument = { start(event) { events.push(event); }, scheduler: { stop() {} }, stop() {}, dispose() {} };
       loaded.push(instrument); return [instrument];
     };
     const selected = new Set([app._sourceNotes[0].note, app._sourceNotes[3].note]);
@@ -95,7 +95,7 @@ try {
     const player = new window.__Player((chords, pass, notes) => app.onPlayChord(chords, pass, notes), state => app.onPlayState(state));
     app._player = player;
     player.loadSf2Instruments = async (_ctx, _options, loaded) => {
-      const instrument = { start() {}, stop() {}, dispose() {} };
+      const instrument = { start() {}, scheduler: { stop() {} }, stop() {}, dispose() {} };
       loaded.push(instrument); return [instrument];
     };
     const selection = new Set([selectedNote]);
@@ -151,7 +151,7 @@ try {
       };
       const player = new window.__Player((chords, pass, notes) => app.onPlayChord(chords, pass, notes), state => app.onPlayState(state));
       player.loadSf2Instruments = async (_ctx, _options, loaded) => {
-        const instrument = { start() {}, stop() {}, dispose() {} };
+        const instrument = { start() {}, scheduler: { stop() {} }, stop() {}, dispose() {} };
         loaded.push(instrument); return [instrument];
       };
       window.__positionPlayer = app._player = player;
@@ -177,9 +177,11 @@ try {
   const firstPosition = await highlightAt(0);
   assert.deepEqual(firstPosition.marks, ["1", "3"]);
   assert.equal(firstPosition.scoreMarks, 2, "both selected chord tones use the original playback highlight");
-  assert.equal(firstPosition.background, "rgb(230, 220, 255)", "text playback keeps its original purple highlight over the selected source");
-  assert.ok(firstPosition.nestedBackgrounds.every(color => color === firstPosition.background), "nested source-selection backgrounds cannot cover playback highlight");
-  assert.ok(firstPosition.underline.includes("rgb(117, 82, 158)"));
+  assert.equal(firstPosition.background, "rgba(169, 141, 212, 0.16)", "text playback retains its translucent highlight over the selected source");
+  assert.ok(firstPosition.nestedBackgrounds.length > 0
+    && firstPosition.nestedBackgrounds.every(color => color === "rgba(0, 0, 0, 0)"),
+    "nested selections leave the playback mark and its underline visible");
+  assert.ok(firstPosition.underline.includes("rgb(169, 141, 212)"));
   assert.ok(firstPosition.filter.includes("drop-shadow"), "selection cannot hide the original score playback glow");
   if (process.env.PLAYBACK_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PLAYBACK_SCREENSHOT_DIR, "playback-selection-highlight-1.png") });
   const secondPosition = await highlightAt(2);

@@ -36,6 +36,32 @@ function measureFp(chords: Chord[]): string {
     .join(",");
 }
 
+/** Mark the edges of non-overlapping repeats of at least two nonempty measures.
+ * Every longer repeat starts with a repeated pair and ends with a repeated pair.
+ * Thus the union of all boundaries is exactly the set of boundaries of those pairs. */
+export function repeatedMeasureEdges(fingerprints: readonly string[]): Set<number> {
+  const startsByPair = new Map<string, number[]>();
+  for (let i = 0; i + 1 < fingerprints.length; i++) {
+    if (!fingerprints[i] || !fingerprints[i + 1]) continue;
+    const pair = JSON.stringify([fingerprints[i], fingerprints[i + 1]]);
+    const starts = startsByPair.get(pair);
+    if (starts) starts.push(i);
+    else startsByPair.set(pair, [i]);
+  }
+
+  const edges = new Set<number>();
+  for (const starts of startsByPair.values()) {
+    const first = starts[0], last = starts[starts.length - 1];
+    for (const start of starts) {
+      // A matching pair must be at least two measures away on either side.
+      if (start - first < 2 && last - start < 2) continue;
+      edges.add(start - 1);
+      edges.add(start + 1);
+    }
+  }
+  return edges;
+}
+
 export function computePhraseBreaks(part: Part): PhraseBreaks {
   const measures = part.measures;
   const n = measures.length;
@@ -44,23 +70,7 @@ export function computePhraseBreaks(part: Part): PhraseBreaks {
   if (n <= 1) return { measureBreaks, midBreaks };
 
   const chordsPer = measures.map((m) => chordsOf(m));
-  const fpPer = chordsPer.map((cs) => measureFp(cs));
-
-  // 重复旋律：找指纹序列上的极大重复连续段（长度≥2 节），其两端边界加分。
-  const repeatEdges = new Set<number>(); // 小节下标 i：i 之后是重复段边界
-  for (let L = 2; L <= Math.floor(n / 2); L++) {
-    for (let a = 0; a + L <= n; a++) {
-      for (let b = a + L; b + L <= n; b++) {
-        let same = true;
-        for (let k = 0; k < L; k++) {
-          if (fpPer[a + k] !== fpPer[b + k] || fpPer[a + k] === "") { same = false; break; }
-        }
-        if (!same) continue;
-        repeatEdges.add(a - 1); repeatEdges.add(a + L - 1);
-        repeatEdges.add(b - 1); repeatEdges.add(b + L - 1);
-      }
-    }
-  }
+  const repeatEdges = repeatedMeasureEdges(chordsPer.map(measureFp));
 
   // 每小节实际时值（各和弦时值之和，弱起/末小节都稳）；用于把绝对位置换算成「小节数」（单位无关）。
   const measureDur = chordsPer.map((cs) => cs.reduce((s, c) => s + (c.duration?.toFloat() ?? 0), 0) || 1);

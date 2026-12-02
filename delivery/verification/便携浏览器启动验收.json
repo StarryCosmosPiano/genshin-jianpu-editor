@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "edition": "portable-browser",
+  "actualWindowsExecution": false,
+  "server": "127.0.0.1",
+  "browser": "Chromium 153 Linux",
+  "numbered": {
+    "pages": 5,
+    "measures": [
+      72,
+      72
+    ],
+    "title": "未命名曲"
+  },
+  "staffPages": 9,
+  "adapter": {
+    "noteCount": 2160,
+    "durationQuarter": 285.25,
+    "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549"
+  },
+  "pageErrors": [],
+  "failedLocalResources": [],
+  "windowsNodeChecksumMatched": true
+}

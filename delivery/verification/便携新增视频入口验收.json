@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "unchangedPreviouslyBrowserVerifiedFiles": 47,
+  "removedUnusedCopyTemporaryFiles": 1,
+  "windowsRuntimeHash": "d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5",
+  "packagedVideoEntryLoaded": true,
+  "noteCount": 2160,
+  "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+  "frameCount": 4730,
+  "requiresExternalVideoTools": [
+    "FluidSynth",
+    "FFmpeg",
+    "FFprobe",
+    "user-provided SF2"
+  ],
+  "actualWindowsExecution": false
+}

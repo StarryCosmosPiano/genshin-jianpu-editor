@@ -193,6 +193,7 @@ try {
   await page.locator("#btn-options").click();
   let settings = page.locator(".options-box");
   const originalStartup = await page.evaluate(() => window.__app.showTextOnStartup);
+  await page.locator(".options-box").getByRole("tab", { name: "启动与保存", exact: true }).click();
   await settings.getByRole("checkbox", { name: "启动时显示文本编辑器", exact: true }).setChecked(!originalStartup);
   await settingsBackdrop();
   await page.evaluate(() => document.documentElement.dataset.theme = "dark");
@@ -269,8 +270,8 @@ try {
   const beforeHeaderChange = await slashMetadataSnapshot();
   await page.locator("#btn-score-settings").click();
   await scoreSettings.waitFor({ state: "visible" });
-  const headerDetails = scoreSettings.locator("details").filter({ hasText: "标题与署名" });
-  await headerDetails.locator("summary").click();
+  await scoreSettings.getByRole("tab", { name: "基本", exact: true }).click();
+  const headerDetails = scoreSettings.getByRole("tabpanel", { name: "基本", exact: true });
   await headerDetails.locator("label").filter({ hasText: "标题" }).first().locator("input")
     .fill("修改标题后保留三连音");
   await scoreSettings.getByRole("button", { name: "应用到当前乐谱", exact: true }).click();

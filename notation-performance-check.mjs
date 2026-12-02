@@ -80,13 +80,18 @@ try {
       const elapsed = performance.now() - start;
       return { elapsed, pages: app.painter.pageCount, sourceNotes: app._sourceNotes.length,
         measures: app.painter.score.parts[0].measures.length, timings: window.__perf,
-        retainedPages: app.pageEls.filter((wrap, i) => wrap.querySelector("svg") === originalPages[i]).length };
+        mountedBefore: originalPages.filter(Boolean).length,
+        mountedAfter: app.pageEls.filter(wrap => wrap.querySelector("svg")).length,
+        retainedPages: app.pageEls.filter((wrap, i) => originalPages[i] && wrap.querySelector("svg") === originalPages[i]).length };
     });
     await page.waitForTimeout(300);
     const repeats = await page.evaluate(() => window.__perf.reload?.length ?? 0);
     assert.equal(result.measures, measures);
     assert.equal(repeats, 1);
-    assert.equal(result.retainedPages, result.pages, "editing a note recreated page SVGs");
+    assert(result.mountedBefore > 0);
+    assert.equal(result.retainedPages, result.mountedBefore, "editing a note recreated mounted page SVGs");
+    assert.equal(result.mountedAfter, result.mountedBefore);
+    if (result.pages > 8) assert(result.mountedAfter < result.pages, "offscreen pages remained mounted");
     assert((result.timings.pianoSystem?.length ?? 0) <= 2,
       "editing one measure rebuilt unrelated piano systems");
     assert((result.timings.screenGeometry?.length ?? 0) < 12,
@@ -150,7 +155,7 @@ try {
   assert.equal(await page.evaluate(() => window.__app.inputFocus()?.note.number), "5");
   // Compare the retained pages with a fresh browser layout of the same Score.
   // This uses the real fonts/SVG measurement engine, including pagination.
-  const visualComparison = await page.evaluate(() => {
+  const visualComparison = await page.evaluate(async () => {
     const app = window.__app;
     const fresh = new app.painter.constructor(app.painter.layout.fontSize);
     fresh.layout.options = app.painter.layout.options;
@@ -173,14 +178,52 @@ try {
       ]));
     };
     const mismatches = [];
+    const geometry = painter => JSON.stringify(painter.layout.rhythmInputSpans,
+      (key, value) => key === "owner" ? undefined : typeof value === "number" ? Math.round(value * 1e6) / 1e6 : value);
+    const sameInputGeometry = geometry(app.painter) === geometry(fresh);
+    const exported = await app.getPageExportSource({ includeRhythmGuides: true });
     for (let i = 0; i < fresh.pageCount; i++) {
-      const cached = app.pageEls[i]?.querySelector("svg");
-      if (!cached || signature(cached) !== signature(fresh.renderPage(i))) mismatches.push(i + 1);
+      const mounted = app.pageEls[i]?.querySelector("svg");
+      const expected = signature(fresh.renderPage(i));
+      if (mounted && signature(mounted) !== expected || !exported.pages[i]
+        || signature(exported.pages[i].svg) !== expected) mismatches.push(i + 1);
     }
-    return { freshPages: fresh.pageCount, cachedPages: app.pageEls.length, mismatches };
+    return { freshPages: fresh.pageCount, cachedPages: app.pageEls.length, mismatches, sameInputGeometry };
   });
   assert.equal(visualComparison.freshPages, visualComparison.cachedPages);
   assert.deepEqual(visualComparison.mismatches, [], "cached pages differ from a fresh browser layout");
+  assert(visualComparison.sameInputGeometry, "retained systems have stale input coordinates");
+  if (visualComparison.cachedPages > 8) {
+    // A manual scroll does not change pageIndex. Editing afterwards must keep
+    // the user's visible page mounted, including its exact note-hit bindings.
+    await page.evaluate(() => {
+      const a = window.__app;
+      a.setInputMode(false);
+      a.pageEls[0].scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    await page.waitForFunction(() => !window.__app.pageEls.at(-1).firstElementChild && window.__app.pageEls[0].firstElementChild);
+    await page.evaluate(() => window.__app.pageEls.at(-1).scrollIntoView({ block: "start", behavior: "instant" }));
+    await page.waitForFunction(() => window.__app.pageEls.at(-1).firstElementChild && !window.__app.pageEls[0].firstElementChild);
+    const kept = await page.evaluate(() => {
+      const a = window.__app, last = a.pageEls.at(-1), svg = last.firstElementChild;
+      const scroll = a.scorePane.scrollTop;
+      a.reload(a.getText());
+      const source = a._sourceNotes.findLast(s => a.painter.pageForChord(s.chord) === a.pageEls.length - 1);
+      const note = source && a.painter.noteGroupEl(source.chord, source.note);
+      return svg === last.firstElementChild && !a.pageEls[0].firstElementChild
+        && Math.abs(a.scorePane.scrollTop - scroll) < 2 && note && last.contains(note);
+    });
+    assert(kept, "reloading after a manual scroll lost the viewport or note binding");
+    const colored = await page.evaluate(async () => {
+      const a = window.__app, last = a.pageEls.at(-1), live = last.firstElementChild;
+      a.scoreVoiceColoring = true;
+      a.applyScoreVoiceColors();
+      const result = await a.getPageExportSource();
+      return [result.pages[0], result.pages.at(-1)].every(({ svg }) => svg.querySelector(".score-voice-colored [fill]"))
+        && !a.pageEls[0].firstElementChild && last.firstElementChild === live;
+    });
+    assert(colored, "export lost a voice color or displaced a mounted page");
+  }
   assert.deepEqual(errors, []);
   const output = join(tmpdir(), process.env.PERF_REPORT ?? "notation-performance.json");
   await writeFile(output, JSON.stringify(reports, null, 2));

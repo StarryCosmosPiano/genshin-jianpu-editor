@@ -19,13 +19,19 @@ export interface RecognitionPdf {
   dispose: () => Promise<void>;
 }
 
-/** Mobile recognition consumes one page and releases its RGBA buffers before the next. */
-export async function openRecognitionPdf(bytes: Uint8Array): Promise<RecognitionPdf> {
+/** Use the packaged worker and bitmap codecs. PDF.js may transfer the provided buffer. */
+async function loadRecognitionPdf(bytes: Uint8Array) {
   const pdfjs = await import("pdfjs-dist");
   const { default: workerUrl } = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const loading = pdfjs.getDocument({ data: bytes.slice(), wasmUrl: `${import.meta.env.BASE_URL}redist/pdfjs/` });
-  const pdf = await loading.promise;
+  try { return { loading, pdf: await loading.promise, ops: pdfjs.OPS }; }
+  catch (error) { await loading.destroy(); throw error; }
+}
+
+/** Mobile recognition consumes one page and releases its RGBA buffers before the next. */
+export async function openRecognitionPdf(bytes: Uint8Array): Promise<RecognitionPdf> {
+  const { loading, pdf, ops } = await loadRecognitionPdf(bytes);
   return {
     pageCount: pdf.numPages,
     decodePage: async pageNumber => {
@@ -33,7 +39,7 @@ export async function openRecognitionPdf(bytes: Uint8Array): Promise<Recognition
       const page = await pdf.getPage(pageNumber);
       let canvas: OffscreenCanvas | null = null;
       try {
-        canvas = await pdfPageToCanvas(page, pdfjs.OPS);
+        canvas = await pdfPageToCanvas(page, ops);
         const ctx = canvas.getContext("2d");
         if (!ctx) throw new Error("无法读取 PDF 页面");
         const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -87,8 +93,10 @@ async function largestPageBitmap(page: any, OPS: any): Promise<PageBitmap | null
     // ImageMask 的参数是 { data: <objId>, ... }；普通图 XObject 的参数是字符串对象名。
     const id: string = arg && typeof arg === "object" ? arg.data : arg;
     if (typeof id !== "string") continue;
+    // PDF.js puts images shared across pages in the document's object pool.
+    const pool = id.startsWith("g_") ? page.commonObjs : page.objs;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const obj: any = await new Promise((r) => page.objs.get(id, r)).catch(() => null);
+    const obj: any = await new Promise((resolve) => pool.get(id, resolve)).catch(() => null);
     const source: CanvasImageSource | undefined = obj?.bitmap;
     const width = Number(obj?.width), height = Number(obj?.height);
     if (!source || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue;
@@ -125,39 +133,33 @@ async function pdfPageToCanvas(page: any, OPS: any): Promise<OffscreenCanvas> {
 
 /** PDF 字节 → ImageData：逐页取图后竖向拼接为一张白底长图。 */
 async function pdfToImageData(bytes: Uint8Array): Promise<ImageData> {
-  const pdfjs = await import("pdfjs-dist");
-  // worker 由 Vite `?url` 解析为同源资源 URL（离线自包含，dev/build 一致）。
-  const { default: workerUrl } = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
-  // pdf.js v6 的位图解码器（jbig2.wasm 兼管 CCITTFax G4、openjpeg 管 JPEG2000）需显式指明
-  // wasm 目录，否则内嵌位图（如扫描版乐谱的 1-bit ImageMask）会被静默丢弃、页面只剩矢量文字。
-  // 目录随 public/redist/ 一起部署，离线自包含。
-  const wasmUrl = `${import.meta.env.BASE_URL}redist/pdfjs/`;
-
-  // getDocument 会 detach 传入的 buffer，复制一份避免污染调用方字节。
-  const data = bytes.slice();
-  const pdf = await pdfjs.getDocument({ data, wasmUrl }).promise;
-
+  const { loading, pdf, ops } = await loadRecognitionPdf(bytes);
   const pages: OffscreenCanvas[] = [];
-  let totalH = 0;
-  let maxW = 1;
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const canvas = await pdfPageToCanvas(await pdf.getPage(i), pdfjs.OPS);
-    pages.push(canvas);
-    totalH += canvas.height;
-    maxW = Math.max(maxW, canvas.width);
+  try {
+    let totalH = 0;
+    let maxW = 1;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      try {
+        const canvas = await pdfPageToCanvas(page, ops);
+        pages.push(canvas);
+        totalH += canvas.height;
+        maxW = Math.max(maxW, canvas.width);
+      } finally { page.cleanup(); }
+    }
+    const { ctx } = newCanvas(maxW, totalH);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, maxW, totalH);
+    let y = 0;
+    for (const canvas of pages) {
+      ctx.drawImage(canvas, 0, y);
+      y += canvas.height;
+    }
+    return ctx.getImageData(0, 0, maxW, Math.max(1, totalH));
+  } finally {
+    for (const canvas of pages) { canvas.width = 1; canvas.height = 1; }
+    await loading.destroy();
   }
-
-  const { ctx: octx } = newCanvas(maxW, totalH);
-  octx.fillStyle = "#fff";
-  octx.fillRect(0, 0, maxW, totalH);
-  let y = 0;
-  for (const c of pages) {
-    octx.drawImage(c, 0, y);
-    y += c.height;
-  }
-  return octx.getImageData(0, 0, maxW, Math.max(1, totalH));
 }
 
 /** 图片/ PDF 字节 → 二值图（前景=墨迹=1）。 */

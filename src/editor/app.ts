@@ -15,13 +15,13 @@ import { addInputTargetsChordDegree, applyMidiInputAtCursor } from "./chord-inpu
 import { MidiInputSession, type MidiInputState } from "./midi-input";
 import { defaultMidiInputDeviceId, midiInputDeviceLabel, midiInputDeviceRole, sortMidiInputDevices } from "./midi-device-role";
 import { advanceScoreInputTarget, prepareScoreChordTargets, scoreScreenLetterPitch, scoreCommandNoteLabel, validScoreInputPosition,
-  type ScoreCommand, type ScoreEditorState, type ScoreInputPosition, type ScoreMarkKind,
+  tupletLabel, type ScoreCommand, type ScoreEditorState, type ScoreInputPosition, type ScoreMarkKind,
   type ScoreObjectRef, type ScoreObjectSummary, type ScoreNoteRef, type ScoreSelectionMode,
   type ScoreTouchCandidate } from "./score-commands";
 import { spellPitch } from "../score/musicxml-export";
 import { chordArpeggioNoteGroups, setChordArpeggioPitchGroups } from "../score/arpeggio";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { Compartment, EditorState, EditorSelection, Prec } from "@codemirror/state";
+import { Compartment, EditorState, EditorSelection, Prec, type Text as EditorText } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from "@codemirror/commands";
 import { scoreSessionChange, scoreSessionHistory, type ScoreSessionChange, type ScoreSessionSnapshot } from "./score-session-history";
 import { handleTextShortcut, remapShortcutEvent } from "./shortcuts";
@@ -49,6 +49,8 @@ import {
   TempoMark,
   Time,
   Tuplet,
+  INPUT_TUPLET_COUNTS,
+  type InputTupletCount,
 } from "../score/score";
 import { JinpuPainter } from "../layout/painter";
 import { ScorePageViewport } from "./page-viewport";
@@ -63,6 +65,7 @@ import {
   type PageItem,
 } from "../layout/layout";
 import {
+  DEFAULT_SCORE_FONT_SIZE,
   ENGRAVING_STYLE_SETTINGS_VERSION,
   normalizeEngravingStyle,
   restorePersistedEngravingStyle,
@@ -70,7 +73,7 @@ import {
   type RhythmGuideDivision,
 } from "../layout/style";
 import { Point } from "../common/geom";
-import { Fraction } from "../common/fraction";
+import { approximateFraction, Fraction } from "../common/fraction";
 import { inputEntryFromNote, sourceAtActiveEnd } from "./input-entry";
 import { keyboardNoteForKey } from "./keyboard-note";
 import { replaceOpeningMeterDirective, scoreHeaderTarget, scoreHeaderValues, showScoreHeaderEditor, type HeaderTarget } from "./score-header";
@@ -78,7 +81,7 @@ import { MetaData } from "../smufl/smufl";
 import { isPianoMusicXml, loadMusicXml } from "../score/musicxml";
 import { abcToMusicXml } from "../abc/abc2xml";
 import { scoreToJpwabc, scoreToJpwabcWithMeta, type JpwMeta, type JpwRange } from "../score/jpscore";
-import { decodeJpwabc, encodeJpwabc, isTauriRuntime, chooseSaveFile, writeSaveFile, writeBrowserFile,
+import { decodeJpwabc, encodeJpwabc, isTauriRuntime, chooseSaveFile, writeSaveFile, type SaveFileDestination,
   isFilePickerCancellation, LocalFileSaveUnavailableError, type BrowserFileHandle } from "./fileio";
 import { DocumentSaveSession, type SaveContent, type SaveResult, type SaveSnapshot } from "./save-session";
 import { isTouchWorkspace } from "../bootstrap/device-mode";
@@ -101,10 +104,11 @@ import {
   SCORE_OPEN_TAURI_EXTENSIONS,
   slashKindHint,
 } from "./file-format";
-import { parseEditableDocument } from "./document-parser";
+import { parseEditableDocument, type EditableDocumentParseResult } from "./document-parser";
 import { slashMetadataSync } from "./slash-metadata-sync";
 import { preserveUnchangedSlashGroups } from "./preserve-slash-delimiters";
 import { documentContextHistory } from "./document-history";
+import { checkPhraseLyricPlacement, phraseLayoutChange, phraseLayoutEdits, phraseLayoutHistory } from "./phrase-layout";
 import { MixedPainter } from "../mixed/painter";
 import { ScorePlayer, type InputAuditionNote, type PlayState, type Sf2PlaybackOptions } from "./player";
 import { selectionAudition } from "./selection-playback";
@@ -150,7 +154,10 @@ import {
   type SlashScoreOptions,
 } from "../slashscore";
 import { showSlashScoreImportDialog, showSlashScoreSettingsDialog } from "./slash-dialog";
+import { toggleJpwScorePopover } from "../ui/workspace/inspector-enhance";
+import { requestCloseInspector } from "../ui/inspector";
 import { analyzeAddSlashes, reencodeSourceTimedRows } from "../slashscore/add-slashes";
+import { syncSlashSharedGrid, usesSlashSharedGrid } from "../slashscore/shared-grid";
 import { buildTimeline } from "../score/timeline";
 import { showAddSlashesDialog } from "./add-slashes-dialog";
 import { configureSlashScorePreview } from "./slash-score-preview";
@@ -168,6 +175,8 @@ import {
   moveScoreNotesOnTimeline,
   noteTimingStep,
   resizeScoreNoteSegmentsWithRests,
+  resizeNoteAcrossTuplets,
+  editSameOnsetNoteTimings,
   serializeJpwNoteTimingEdits,
   scoreNoteTimingFingerprint,
   type NoteTimingDivision,
@@ -175,7 +184,7 @@ import {
 import {
   applyInputTimeSignature,
   completeInputMeasure,
-  createInputTriplet,
+  createInputTuplet,
   deleteInputMeasures as deleteScoreInputMeasures,
   ensureInputMeasure,
   inputChordDegreeAtCursor,
@@ -228,9 +237,7 @@ interface SelectionAnchor {
   position: number;
   verse: number;
   partIndex?: number;
-  chordIndex?: number;
   grace?: boolean;
-  toneIndex?: number;
   pitch?: number;
   absoluteTick?: string;
   visualTick?: string;
@@ -306,6 +313,7 @@ const DEFAULT_SLASH_VOICE_COLORS = [
 export class App {
   painter: JinpuPainter;
   view!: EditorView;
+  private sourceText?: { doc: EditorText; text: string };
   scorePane: HTMLElement;
   pageEls: HTMLElement[] = [];
   private wiredScorePages = new WeakSet<SVGSVGElement>();
@@ -313,7 +321,9 @@ export class App {
   private _pageViewport: ScorePageViewport | null = null;
   private _renderingScorePages = false;
   private _refreshingMountedPages = false;
-  private _touchCursorKey = "";
+  private _viewportCursorKey = "";
+  private inputOverlays: SVGGElement[] = [];
+  private inputFocusedElements: SVGGElement[] = [];
   pageIndex = 0;
   filePath: string | null = null;
   /** The editor may keep native JPW text or an editable slash-score `.txt` source. */
@@ -341,13 +351,15 @@ export class App {
   // 乐句排版：缓存导入时的「原始排版」文本以便无损切回；_phraseOn 记当前是否乐句排版。
   private _phraseBtnEl: HTMLButtonElement | null = null;
   private _origLayoutText: string | null = null;
+  private _phraseLayoutText: string | null = null;
+  private _phraseImportOptions: MusicXmlImportOptions | null = null;
   private _phraseOn = false;
   private _readOnlyCompartment = new Compartment();
   private _historyCompartment = new Compartment();
   // render settings (app-level, not part of the .jpwabc document)
   pageW = 595;
   pageH = 842;
-  fontSize = 28;
+  fontSize = DEFAULT_SCORE_FONT_SIZE;
   titleSize = 48;
   creditSize = 36;
   color = 0xff000000; // ARGB
@@ -383,8 +395,10 @@ export class App {
   private _textPlayback: TextPlaybackFollower | null = null;
   private _staffReadonlySelection = false;
   private _sourceNotes: JpwSourceNote[] = [];
+  private playbackSources: Map<ScoreNote | Chord, JpwSourceNote[]> | null = null;
   private _slashTimingDiagnostics: SlashScoreDiagnostic[] = [];
   private _selectedNotes: SelectedScoreNote[] = [];
+  private selectedNoteRanges = new WeakMap<ScoreNote, Set<string>>();
   private _selectedObjects: SelectedScoreObject[] = [];
   private _pendingSelectionAnchors: SelectionAnchor[] | null = null;
   private _mergeDuplicatePitchesOnSelectionRelease = false;
@@ -441,7 +455,15 @@ export class App {
   private _auditionRequest = 0;
   private _hasSavedCurrent = false;
   private readonly _saveSession = new DocumentSaveSession();
-  private _saveInFlight: Promise<SaveResult> | null = null;
+  private _fileReadSequence = 0;
+  private _committedFileRead?: () => boolean;
+  private readonly _pendingSaves = new Map<"formal" | "copy", {
+    snapshot: SaveSnapshot;
+    destination: Promise<SaveFileDestination | null> | null;
+    task: Promise<SaveResult>;
+  }>();
+  private readonly _cancelSavePickers = new Set<() => void>();
+  private _writeQueue = Promise.resolve();
   private _replacementConfirmation: Promise<boolean> | null = null;
   private _closeProtectionInstalled = false;
   private _allowNativeClose = false;
@@ -820,9 +842,9 @@ export class App {
   }
 
   private slashTimingGridLimits(): {
-    base: Exclude<SlashDurationDivision, 128>;
-    visibleMaximum: Exclude<SlashDurationDivision, 128>;
-    enabledMaximum: Exclude<SlashDurationDivision, 128>;
+    base: Extract<SlashDurationDivision, NoteTimingDivision>;
+    visibleMaximum: Extract<SlashDurationDivision, NoteTimingDivision>;
+    enabledMaximum: Extract<SlashDurationDivision, NoteTimingDivision>;
     implicitCompact: boolean;
   } {
     const values = [
@@ -1027,7 +1049,11 @@ export class App {
 
   togglePreviewLock(): void {
     this.previewLocked = !this.previewLocked;
-    clearTimeout(this.debounceTimer);
+    if (this.debounceTimer !== undefined) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = undefined;
+      this.previewDirty = true;
+    }
     this.syncPreviewLockButton();
     if (this.previewLocked) {
       this.setStatus("谱面已锁定：继续编辑文本不会触发实时重排");
@@ -1092,11 +1118,22 @@ export class App {
       options: this.slashOptions,
     }));
     const updateListener = EditorView.updateListener.of((u) => {
+      for (const transaction of u.transactions) for (const effect of transaction.effects) {
+        if (effect.is(phraseLayoutChange)) {
+          this._phraseOn = effect.value;
+          if (this._phraseBtnEl) this._phraseBtnEl.textContent = this._phraseOn ? "原始排版" : "乐句排版";
+        }
+      }
       if (u.docChanged) {
         for (const transaction of u.transactions) for (const effect of transaction.effects) {
           if (effect.is(scoreSessionChange)) this._pendingScoreSession = effect.value.after;
         }
         const context = u.state.field(contextHistory.field);
+        const oldFormat = u.startState.field(contextHistory.field).format;
+        if ((oldFormat === "jpw") !== (context.format === "jpw")) this.resetSaveDestination();
+        if (oldFormat !== context.format && this._phraseBtnEl) {
+          this._phraseBtnEl.disabled = context.format !== "jpw" || !this._phraseImportOptions;
+        }
         this.documentFormat = context.format;
         this.slashOptions = structuredClone(context.options);
         // 识别映射随用户编辑迁移偏移，保持点选仍落在正确 token。
@@ -1133,6 +1170,7 @@ export class App {
           contextHistory.extension,
           slashMetadataSync(() => ({ format: this.documentFormat, options: this.slashOptions })),
           scoreSessionHistory,
+          phraseLayoutHistory,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           EditorState.allowMultipleSelections.of(true),
           jpwHighlighter,
@@ -1158,24 +1196,27 @@ export class App {
     this._textPlayback?.destroy();
     this._textPlayback = new TextPlaybackFollower(this.view);
     this.syncCodePaneLayout();
-    this.reload(initialText);
+    this.reload(this.getText());
     this._saveSession.begin(this.saveContent());
     this.syncSaveStateUi();
     void this.installCloseProtection();
   }
 
   getText(): string {
-    return this.view.state.doc.toString();
+    const doc = this.view.state.doc;
+    if (this.sourceText?.doc !== doc) this.sourceText = { doc, text: doc.toString() };
+    return this.sourceText.text;
   }
 
-  setText(text: string): void {
+  setText(text: string, prepared?: EditableDocumentParseResult): void {
     this.deselect(false);
     this.resetSoftDeletedState();
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: text },
     });
-    // dispatch triggers updateListener -> scheduleReload, but reload now for snappiness
-    this.reload(text);
+    // CodeMirror normalizes CRLF/CR to LF. Parse the same string that source ranges index.
+    const currentText = this.getText();
+    this.reload(currentText, prepared && currentText === text ? prepared : undefined);
   }
 
   /** A newly opened score starts its own undo history. Keeping the previous
@@ -1216,7 +1257,7 @@ export class App {
   }
 
   /** parse -> import -> layout -> render. Returns false on parse failure (text kept). */
-  reload(text: string): boolean {
+  reload(text: string, prepared?: EditableDocumentParseResult): boolean {
     this._midiInput?.cancelPending();
     // Programmatic edits render immediately. Cancel the text listener's
     // pending parse so it cannot repeat the same full-score work afterwards.
@@ -1232,7 +1273,7 @@ export class App {
     }
     let parsedDocument;
     try {
-      parsedDocument = parseEditableDocument(text, this.documentFormat, this.slashOptions);
+      parsedDocument = prepared ?? parseEditableDocument(text, this.documentFormat, this.slashOptions);
     } catch (e) {
       console.error(`${this.documentFormat === "jpw" ? "JPW" : "slash-score"} import failed`, e);
       this.staffStale();
@@ -1258,6 +1299,7 @@ export class App {
       this.syncInputModeUi();
     } else if (this._input.enabled) this._input.restore(score, this._input.snapshot());
     this._slashTimingDiagnostics = slashTimingDiagnostics;
+    this.playbackSources = null;
     this._sourceNotes = this.documentFormat === "jpw"
       ? buildJpwSourceNotes(text, score)
       : buildSlashSourceNotes(text, this.slashOptions!, score, parsedDocument.slashSources ?? undefined);
@@ -1353,13 +1395,13 @@ export class App {
     return /^#[\da-f]{6}$/i.test(color) ? color : null;
   }
 
-  private applyScoreVoiceColors(): void {
+  private applyScoreVoiceColors(nodes = this.painter.nodeMap): void {
     if (!this.scoreVoiceColoring || this.documentFormat === "jpw") return;
     for (const source of this._sourceNotes) {
       if (!source.voiceIndex) continue;
       const color = this.activeSlashVoiceColor(source.voiceIndex);
       if (!color) continue;
-      for (const rendered of this.painter.noteGroupEls(source.chord, source.note)) {
+      for (const rendered of this.painter.noteGroupEls(source.chord, source.note, nodes)) {
         rendered.element.classList.add("score-voice-colored");
         rendered.element.style.setProperty("--score-voice-color", color);
         rendered.element.querySelectorAll<SVGElement>("[fill]").forEach((element) => {
@@ -1495,15 +1537,21 @@ export class App {
     enabled = enabled && typeof IntersectionObserver !== "undefined";
     if (enabled === this._touchPageVirtualization) return;
     this._touchPageVirtualization = enabled;
-    this._touchCursorKey = "";
-    this._pageViewport?.dispose();
-    this._pageViewport = null;
     if (this.mode !== "jp") return;
-    if (enabled) this.scorePageViewport().setPages(this.pageEls, this.pageIndex);
+    if (this.shouldVirtualizePages() === Boolean(this._pageViewport)) return;
+    this._viewportCursorKey = "";
+    if (this.shouldVirtualizePages()) this.scorePageViewport().setPages(this.pageEls, this.pageIndex);
     else {
+      this._pageViewport?.dispose();
+      this._pageViewport = null;
       this.pageEls.forEach((_wrap, index) => this.mountScorePage(index));
       this.refreshMountedScorePages();
     }
+  }
+
+  private shouldVirtualizePages(): boolean {
+    return typeof IntersectionObserver !== "undefined"
+      && (this._touchPageVirtualization || this.painter.pageCount > 8);
   }
 
   /** Retain the actual edit target after rotation, keyboard or toolbar resizing.
@@ -1569,8 +1617,9 @@ export class App {
     const wrap = this.pageEls[index];
     if (!wrap || this.mode !== "jp") return;
     const svg = this.painter.renderCachedPage(index);
-    svg.querySelectorAll(".slash-measure-diagnostics, .score-input-cursor, .score-input-draft")
-      .forEach(overlay => overlay.remove());
+    for (const child of [...svg.children]) {
+      if (child.matches(".slash-measure-diagnostics, .score-input-cursor, .score-input-draft")) child.remove();
+    }
     if (wrap.firstElementChild !== svg) wrap.replaceChildren(svg);
     if (this.wiredScorePages.has(svg)) return;
     this.wiredScorePages.add(svg);
@@ -1614,25 +1663,31 @@ export class App {
   private renderPages(): void {
     this.stopPlayback(); // relayout invalidates chord objects and pending audio
     this._renderingScorePages = true;
-    this._touchCursorKey = "";
+    const virtualize = this.shouldVirtualizePages();
+    if (!virtualize && this._pageViewport) {
+      this._pageViewport.dispose();
+      this._pageViewport = null;
+    }
     try {
       const previousPages = this.pageEls;
       this.pageEls = [];
       this.selectedEls.clear();
+      const aspectRatio = `${this.painter.pageWidth} / ${this.painter.pageHeight}`;
+      const maxWidth = this.painter.pageHeight > this.painter.pageWidth ? 720 : 960;
+      const width = `calc(min(${maxWidth}px, 100%) * var(--score-zoom, 1))`;
       for (let index = 0; index < this.painter.pageCount; index++) {
         const wrap = previousPages[index] ?? document.createElement("div");
-        wrap.className = "score-page-wrap";
-        wrap.dataset.page = String(index);
-        wrap.style.aspectRatio = `${this.painter.pageWidth} / ${this.painter.pageHeight}`;
-        const maxWidth = this.painter.pageHeight > this.painter.pageWidth ? 720 : 960;
-        wrap.style.width = `calc(min(${maxWidth}px, 100%) * var(--score-zoom, 1))`;
+        if (wrap.className !== "score-page-wrap") wrap.className = "score-page-wrap";
+        if (wrap.dataset.page !== String(index)) wrap.dataset.page = String(index);
+        if (wrap.style.aspectRatio !== aspectRatio) wrap.style.aspectRatio = aspectRatio;
+        if (wrap.style.width !== width) wrap.style.width = width;
         this.pageEls.push(wrap);
-        if (!this._touchPageVirtualization) this.mountScorePage(index);
+        if (!virtualize) this.mountScorePage(index);
         if (this.scorePane.children[index] !== wrap) this.scorePane.insertBefore(wrap, this.scorePane.children[index] ?? null);
       }
       while (this.scorePane.children.length > this.pageEls.length) this.scorePane.lastElementChild!.remove();
       this.pageIndex = Math.min(this.pageIndex, Math.max(0, this.pageEls.length - 1));
-      if (this._touchPageVirtualization) this.scorePageViewport().setPages(this.pageEls, this.pageIndex);
+      if (virtualize) this.scorePageViewport().setPages(this.pageEls, this.pageIndex);
       this.applySlashMeasureDiagnostics();
       this.applySoftDeletedClasses();
       this.restoreScoreSelections();
@@ -1968,7 +2023,7 @@ export class App {
             offset: cursor.offset.toString(), ...(current?.focusPitch !== null && current?.focusPitch !== undefined
               ? { midi: current.focusPitch, step: current.step, octave: current.octave } : {}) });
         }
-        case "add-mark": return await this.executeMarkCommand(command.kind);
+        case "add-mark": return await this.executeMarkCommand(command.kind, command.kind === "triplet" ? command.count : undefined);
         case "insert-measure": this.insertInputMeasureAt(this._input.cursor!.measureIndex, command.side); return true;
         case "delete-measures": this.deleteInputMeasureSelection(this.inputSelectedMeasureIndices(this._input.cursor!)); return true;
         case "delete":
@@ -2060,16 +2115,6 @@ export class App {
           positions.add(key);
           const rest = inputRestAtCursor(score, inputTargetCursor(target), duration);
           if (!rest.changed) return { changed: 0, blocked: 1, targets: input, reason: "incompatible-target" };
-          const note = rest.rest?.notes.find(item => item.tuplet);
-          if (note?.tuplet) {
-            const wanted = tupletWrittenToActual(duration, note.tuplet);
-            let guard = 0;
-            while (!note.chord.duration!.equals(wanted) && guard++ < 1024) {
-              if (!resizeInputTuplet(score, note, wanted.minus(note.chord.duration!)).changed)
-                return { changed: 0, blocked: 1, targets: input, reason: "incompatible-target" };
-            }
-            if (!note.chord.duration!.equals(wanted)) return { changed: 0, blocked: 1, targets: input, reason: "incompatible-target" };
-          }
         }
         result = { changed: positions.size, blocked: 0, targets: input.map(target =>
           ({ ...target, kind: "ghost", toneIndex: null, focusPitch: null, lane: "rest" })) };
@@ -2391,7 +2436,7 @@ export class App {
       checked: root.chord.ornaments.some(item => item.kind === "trill") };
   }
 
-  private async executeMarkCommand(kind: ScoreMarkKind): Promise<boolean> {
+  private async executeMarkCommand(kind: ScoreMarkKind, count: InputTupletCount = 3): Promise<boolean> {
     const available = this.scoreMarkAvailability(kind);
     if (!available.enabled) { this.setStatus(available.reason ?? "当前位置不能添加此记号"); return false; }
     const cursor = this._input.cursor!;
@@ -2403,7 +2448,7 @@ export class App {
       case "key": await this.setInputKey(cursor); break;
       case "meter": await this.setInputTimeSignature(cursor); break;
       case "text": await this.setInputText(cursor); break;
-      case "triplet": this.addInputTriplet(cursor); break;
+      case "triplet": return this.addInputTuplet(cursor, count);
       case "slur": this.slurSelectedInputNotes(); break;
       case "grace": await this.addInputGraceNotes(cursor, focus!.chord); break;
       case "upper-mordent":
@@ -3117,14 +3162,13 @@ export class App {
     let rawOffset = Math.max(0, Math.min(length.toFloat(), scorePoint.x - span.svgRect.left));
     let offset: Fraction;
     if (tupletGroup && tupletGroup.anchors.length > 0) {
-      // A 3:2 member does not lie on the surrounding binary ruler.  Snap the
-      // whole tuplet range to its real rendered member columns, including an
-      // explicit rest member whose glyph may not be the browser event target.
+      // Rest glyphs need no source token. The rendered member anchor is
+      // still their exact score position, including fifths, sevenths and ninths.
       const nearest = tupletGroup.anchors.reduce((best, anchor) =>
         Math.abs(screenX(anchor.x) - ev.clientX) < Math.abs(screenX(best.x) - ev.clientX)
           ? anchor
           : best, tupletGroup.anchors[0]);
-      offset = new Fraction(Math.round(nearest.tick * 192), 192);
+      offset = approximateFraction(nearest.tick);
     } else if (gridAnchors.length > 0) {
       const activeGridAnchors = gridAnchors.some((anchor) => !anchor.muted)
         ? gridAnchors.filter((anchor) => !anchor.muted)
@@ -3134,7 +3178,7 @@ export class App {
           ? index
           : best, 0);
       const tick = activeGridAnchors[nearestIndex]?.tick ?? 0;
-      offset = new Fraction(Math.round(tick * 192), 192);
+      offset = approximateFraction(tick);
     } else {
       if (anchors.length > 0) {
         const left = [...anchors].reverse().find((anchor) => anchor.x <= scorePoint.x);
@@ -3211,14 +3255,14 @@ export class App {
   }
 
   private renderInputCursor(): void {
-    if (this._touchPageVirtualization && !this._refreshingMountedPages && this._input.enabled
+    if (this._pageViewport && !this._refreshingMountedPages && this._input.enabled
       && this._input.cursor && this.getActiveScoreSurface() === "jianpu" && !this.scorePane.hidden) {
       const cursor = this._input.cursor;
-      const key = `${cursor.partIndex}:${cursor.measureIndex}:${cursor.offset}`;
-      if (key !== this._touchCursorKey) {
-        this._touchCursorKey = key;
-        const page = this.painter.layout.rhythmInputSpans.find(span =>
-          span.measureIndex === cursor.measureIndex && span.partIndexes.includes(cursor.partIndex))?.pageIndex;
+      const page = this.painter.layout.rhythmInputSpans.find(span =>
+        span.measureIndex === cursor.measureIndex && span.partIndexes.includes(cursor.partIndex))?.pageIndex;
+      const key = `${page}:${cursor.partIndex}:${cursor.measureIndex}:${cursor.offset}`;
+      if (key !== this._viewportCursorKey) {
+        this._viewportCursorKey = key;
         if (page !== undefined) {
           this._pageViewport?.ensure(page);
           const wrap = this.pageEls[page];
@@ -3230,9 +3274,10 @@ export class App {
       }
     }
     this.notifyWorkspaceChange();
-    document.querySelectorAll(".score-input-cursor").forEach(element => element.remove());
-    document.querySelectorAll(".input-focused").forEach(element => element.classList.remove("input-focused"));
-    document.querySelector(".score-input-draft")?.remove();
+    for (const overlay of this.inputOverlays) overlay.remove();
+    for (const element of this.inputFocusedElements) element.classList.remove("input-focused");
+    this.inputOverlays.length = this.inputFocusedElements.length = 0;
+    document.getElementsByClassName("score-input-draft")[0]?.remove();
     if (this._input.targets.length > 1) {
       const cursor = this._input.cursor;
       const pitch = this._input.focusPitch;
@@ -3339,6 +3384,7 @@ export class App {
       if (focused) x = (focused.rect.left + focused.rect.right) / 2;
       if (cursor.lane === "rest" && focused && target?.kind !== "ghost") {
         focused.element.classList.add("input-focused");
+        this.inputFocusedElements.push(focused.element);
       } else if (cursor.lane !== "rest" && toneRects.length > 0) {
         const numberSize = this.painter.layout.options.numberSize;
         const top = Math.min(...toneRects.map((item) => item.rect.top));
@@ -3376,6 +3422,7 @@ export class App {
       triangle.setAttribute("class", "score-input-triangle");
       overlay.append(triangle);
       svg.append(overlay);
+      this.inputOverlays.push(overlay);
       break;
     }
   }
@@ -3618,17 +3665,6 @@ export class App {
           positions.add(position);
           const result = inputRestAtCursor(score, inputTargetCursor(target), duration);
           if (!result.changed) return { changed: 0, blocked: 1, targets, reason: "incompatible-target" };
-          const note = result.rest?.notes.find(note => note.tuplet !== null);
-          if (note?.tuplet) {
-            const wanted = tupletWrittenToActual(duration, note.tuplet);
-            let guard = 0;
-            while (!note.chord.duration!.equals(wanted) && guard++ < 1024) {
-              if (!resizeInputTuplet(score, note, wanted.minus(note.chord.duration!)).changed)
-                return { changed: 0, blocked: 1, targets, reason: "incompatible-target" };
-            }
-            if (!note.chord.duration!.equals(wanted))
-              return { changed: 0, blocked: 1, targets, reason: "incompatible-target" };
-          }
         }
         return { changed: positions.size, blocked: 0, targets: targets.map(target =>
           ({ ...target, kind: "ghost", toneIndex: null, focusPitch: null, lane: "rest" })) };
@@ -3646,8 +3682,6 @@ export class App {
       this.setStatus("当前位置不能插入休止符");
       return;
     }
-    const tupleRest = result.rest?.notes.find((note) => note.tuplet !== null);
-    if (tupleRest) this.resizeTupletAttackToWrittenDuration(tupleRest, this.inputDurationAtCursor());
     this._input.setLane("rest");
     this._input.focusPitch = null;
     this.commitInputMutation("已插入一个休止符");
@@ -3746,6 +3780,15 @@ export class App {
     const tuplet = note.tuplet;
     const duration = note.chord.duration;
     if (!tuplet || !duration || written.compareTo(new Fraction(0)) <= 0) return false;
+    if (tuplet.ratioNumerator !== 3 && !note.rest && !note.tiePrev) {
+      const partIndex = this.painter.score.parts.findIndex(part => part.measures.includes(note.chord.measure));
+      const available = tuplet.actualEnd?.minus(note.absoluteTick.minus(tuplet.first.chord.measure.position));
+      const maximum = available ? tuplet.writtenMemberDuration(available) : written;
+      const value = written.compareTo(maximum) > 0 ? maximum : written;
+      if (tuplet.actualMemberDuration(value).equals(duration)) return true;
+      return editSameOnsetNoteTimings(this.painter.score, [{partIndex, note, grace: false}],
+        "resize", new Fraction(0), () => value).changed > 0;
+    }
     const target = tupletWrittenToActual(written, tuplet);
     const comparison = target.compareTo(duration);
     if (comparison === 0) return true;
@@ -3790,6 +3833,13 @@ export class App {
     if (!focus || !cursor) return;
     this._input.targets = [];
     this.selectInputFocus(false);
+    const step = this.inputDurationStep().timesInt(direction);
+    const atBoundary = resizeNoteAcrossTuplets(this.painter.score, cursor.partIndex, focus.note, step);
+    if (atBoundary) {
+      if (atBoundary.changed) this.commitInputMutation(direction > 0 ? "已延长所选音符的延音" : "已缩短所选音符的延音");
+      else this.setStatus("当前位置无法按所选时值调整延音");
+      return;
+    }
     const chain = this.inputTieRootAndDuration(focus.note);
     let tail = chain.root;
     const visited = new Set<ScoreNote>();
@@ -4259,7 +4309,9 @@ export class App {
       || this.slashOptions?.barMode === "triplet"
       || this.slashOptions?.angleMode === "triplet"
       || this.slashOptions?.parenMode === "triplet";
-    if (supportsTriplet) add("在光标处创建三连音", () => void this.executeScoreCommand({ type: "add-mark", kind: "triplet" }));
+    if (supportsTriplet) for (const count of INPUT_TUPLET_COUNTS) {
+      add(`在光标处创建${tupletLabel[count]}`, () => void this.executeScoreCommand({ type: "add-mark", kind: "triplet", count }));
+    }
     add("设置当前位置速度…", () => void this.executeScoreCommand({ type: "add-mark", kind: "tempo" }));
     add("渐快到…", () => void this.executeScoreCommand({ type: "add-mark", kind: "accel" }));
     add("渐慢到…", () => void this.executeScoreCommand({ type: "add-mark", kind: "rit" }));
@@ -4356,8 +4408,10 @@ export class App {
     this.documentFormat === "jpw"
       ? "只能用于非三连音单音"
       : `需给一种括号分配颤音；只能用于非三连音单音，且当前音符至少容纳两个 ${trillDivision} 分音符成员`);
-    add("在光标处创建三连音", () => void this.executeScoreCommand({ type: "add-mark", kind: "triplet" }),
-      textGroupSupports("triplet"), "文本谱需先配置三连音括号");
+    for (const count of INPUT_TUPLET_COUNTS) {
+      add(`在光标处创建${tupletLabel[count]}`, () => void this.executeScoreCommand({ type: "add-mark", kind: "triplet", count }),
+        textGroupSupports("triplet"), "文本谱需先配置连音括号");
+    }
     const implicitTextGrace = this.documentFormat !== "jpw"
       && this.slashOptions?.noteDivision == null;
     add("倚音…", () => void this.executeScoreCommand({ type: "add-mark", kind: "grace" }),
@@ -4427,38 +4481,37 @@ export class App {
     });
   }
 
-  private addInputTriplet(cursor: NonNullable<ScoreInputSession["cursor"]>): void {
+  private addInputTuplet(cursor: NonNullable<ScoreInputSession["cursor"]>, count: InputTupletCount): boolean {
     const selectedDuration = this.inputDurationStep();
-    const result = createInputTriplet(
-      this.painter.score,
-      cursor,
-      selectedDuration,
-    );
-    if (!result.changed) {
-      this.setStatus(result.reason === "cross-measure"
-        ? "三连音不能跨小节；请缩短当前时值或把光标前移"
-        : result.reason === "overlapping-tuplet"
-          ? "光标时域已经包含三连音，请先删除原三连音"
-          : result.reason === "finer-rhythm"
-            ? "所选三连音时值覆盖了更细的起音；请把时值切换到这些音的最短时值后再创建"
-          : "当前时值不能创建三连音");
-      return;
-    }
-    // Tuplet membership and single-note ornaments are mutually exclusive.
-    // Remove an existing mordent/trill from every chord absorbed into the new
-    // 3:2 container so metadata cannot render both symbols at once.
-    for (const chord of result.chords) chord.ornaments = [];
-    const tuplet = result.chords[0]?.notes.find((note) => note.tuplet)?.tuplet ?? null;
-    const memberDivision = Math.max(1, Math.round(
-      4 / Math.max(1e-8, tuplet?.writtenUnit?.toFloat() ?? selectedDuration.divInt(2).toFloat()),
-    ));
-    const sourceDivision = Math.max(1, Math.round(
-      4 / Math.max(1e-8, tuplet?.binaryRestoreUnit?.toFloat() ?? selectedDuration.toFloat()),
-    ));
-    this.commitInputMutation(
-      `已创建 ${memberDivision === 1 ? "全音符" : `${memberDivision} 分音符`}三连音`
-        + `（只占用当前${sourceDivision === 1 ? "全音符" : `${sourceDivision} 分音符`}的完整时值）`,
-    );
+    let reason: ReturnType<typeof createInputTuplet>["reason"];
+    let cell = new Fraction(0);
+    let message = "";
+    const changed = this.runScoreEdit("", this.editingInputTargets(), (score, targets) => {
+      const result = createInputTuplet(score, cursor, selectedDuration, count);
+      if (!result.changed) {
+        reason = result.reason ?? "invalid-duration";
+        return { changed: 0, blocked: 0, targets };
+      }
+      cell = result.chords[0].duration!;
+      message = `已创建${tupletLabel[count]}（共 ${cell.timesInt(count)} 个四分音符，每格 ${cell} 个四分音符）`;
+      return { changed: 1, blocked: 0, targets, verifyTimings: true };
+    }, true, false, (verified) => {
+      // A dotted source can produce binary-sounding cells. Equal playback
+      // alone cannot prove the bracket, explicit zeros and ratio survived.
+      const group = inputTupletAtCursor(verified, cursor);
+      const members = group?.memberChords() ?? [];
+      return group?.ratioNumerator === count && group.scope === "voice"
+        && group.partIndex === cursor.partIndex && members.length === count
+        && members.every((chord, index) => chord.duration?.equals(cell)
+          && chord.position.equals(cursor.offset.plus(cell.timesInt(index))));
+    });
+    if (changed) this.setStatus(message);
+    if (reason) this.setStatus(reason === "cross-measure"
+      ? "新建连音组超出本小节，请缩短当前时值或把光标前移"
+      : reason === "overlapping-tuplet" ? "所选区间已包含连音组"
+      : reason === "finer-rhythm" ? "所选连音组覆盖了更细的起音，请缩短时值后再创建"
+      : "当前时值不能创建连音组");
+    return changed;
   }
 
   private async addInputGraceNotes(
@@ -4641,17 +4694,11 @@ export class App {
   // ---------------- picking / selection ----------------
   private selectionAnchor(selection: SelectedScoreNote): SelectionAnchor {
     const source = selection.source;
-    const tones = this._sourceNotes.filter((candidate) =>
-      candidate.partIndex === source.partIndex
-      && candidate.chordIndex === source.chordIndex
-      && candidate.grace === source.grace);
     return {
       position: source.from,
       verse: selection.verse,
       partIndex: source.partIndex,
-      chordIndex: source.chordIndex,
       grace: source.grace,
-      toneIndex: Math.max(0, tones.indexOf(source)),
       pitch: source.note.pitch,
       absoluteTick: source.note.absoluteTick.toString(),
       visualTick: selection.visualNote.absoluteTick.toString(),
@@ -4969,8 +5016,11 @@ export class App {
     element?: SVGGElement,
     visualNote: ScoreNote = source.note,
   ): void {
-    if (this._selectedNotes.some((selection) =>
-      selection.visualNote === visualNote && selection.source.from === source.from && selection.source.to === source.to)) return;
+    const range = `${source.from}:${source.to}`;
+    let selected = this.selectedNoteRanges.get(visualNote);
+    if (selected?.has(range)) return;
+    if (!selected) this.selectedNoteRanges.set(visualNote, selected = new Set());
+    selected.add(range);
     const el = element ?? this.painter.noteGroupEl(source.chord, source.note, verse)
       ?? document.createElementNS("http://www.w3.org/2000/svg", "g");
     el.classList.add("selected");
@@ -4983,6 +5033,7 @@ export class App {
     if (!selection) return;
     selection.element.classList.remove("selected");
     this.selectedEls.delete(selection.element);
+    this.selectedNoteRanges.get(selection.visualNote)?.delete(`${selection.source.from}:${selection.source.to}`);
     this._selectedNotes.splice(index, 1);
     if (this._selectedNotes.length === 0 && !this._staffReadonlySelection) this.queueDuplicatePitchMerge();
   }
@@ -5273,10 +5324,10 @@ export class App {
 
   private applySoftDeletedModelState(): void {
     for (const source of this._sourceNotes) source.note.softDeleted = false;
-    for (const mark of this.painter.score.tempoMarks) mark.softDeleted = false;
-    for (const source of this._sourceNotes) {
-      if (this._softDeletedNotes.some((range) => this.sameRange(range, source))) {
-        source.note.softDeleted = true;
+    if (this._softDeletedNotes.length) {
+      const deleted = new Set(this._softDeletedNotes.map(range => `${range.from}/${range.to}`));
+      for (const source of this._sourceNotes) {
+        if (deleted.has(`${source.from}/${source.to}`)) source.note.softDeleted = true;
       }
     }
     for (const mark of this.painter.score.tempoMarks) {
@@ -5284,16 +5335,16 @@ export class App {
     }
   }
 
-  private applySoftDeletedClasses(): void {
+  private applySoftDeletedClasses(nodes = this.painter.nodeMap): void {
     for (const source of this._sourceNotes) {
       if (!source.note.softDeleted) continue;
-      for (const rendered of this.painter.noteGroupEls(source.chord, source.note)) {
+      for (const rendered of this.painter.noteGroupEls(source.chord, source.note, nodes)) {
         rendered.element.classList.add("soft-deleted");
       }
     }
     for (const mark of this.painter.score.tempoMarks) {
       if (!mark.softDeleted) continue;
-      for (const rendered of this.painter.itemGroupsForData(mark)) {
+      for (const rendered of this.painter.itemGroupsForData(mark, nodes)) {
         rendered.element.classList.add("soft-deleted");
       }
     }
@@ -5608,6 +5659,7 @@ export class App {
     for (const element of this.selectedEls) element.classList.remove("selected");
     this.selectedEls.clear();
     this._selectedNotes = [];
+    this.selectedNoteRanges = new WeakMap();
     this._selectedObjects = [];
     this._pendingSelectionAnchors = null;
     if (releasedNotes && !this._staffReadonlySelection) this.queueDuplicatePitchMerge();
@@ -5705,13 +5757,13 @@ export class App {
     if (this.interactionMode === "view") { this.deselect(false); return; }
     if (!this.view || this.mode !== "jp" || !this.isStaffPreviewCurrent()) return;
     const ranges = this.view.state.selection.ranges;
-    const sources = this._sourceNotes.filter((source) => ranges.some((range) =>
-      range.empty
-        // A caret is a position between characters, not a text selection.
-        // Do not select a one-character score note merely because the caret
-        // sits on its left edge after crossing an invisible voice marker.
-        ? range.head > source.from && range.head < source.to
-        : range.from < source.to && range.to > source.from));
+    let rangeIndex = 0;
+    const sources = this._sourceNotes.filter(source => {
+      // Both lists are sorted by source offset. A caret counts strictly inside
+      // a token, the same open-boundary test as any overlapping text range.
+      while (rangeIndex < ranges.length && ranges[rangeIndex].to <= source.from) rangeIndex++;
+      return rangeIndex < ranges.length && ranges[rangeIndex].from < source.to;
+    });
     this.clearSelectedItems();
     const main = this.view.state.selection.main;
     const primarySource = sourceAtActiveEnd(sources, main.head, main.anchor);
@@ -5737,25 +5789,39 @@ export class App {
     const anchors = this._pendingSelectionAnchors
       ?? this._selectedNotes.map((selection) => this.selectionAnchor(selection));
     this._selectedNotes = [];
+    this.selectedNoteRanges = new WeakMap();
     this._selectedObjects = [];
     this._pendingSelectionAnchors = null;
+    if (!anchors.length) return;
+    // Match a whole selection in one pass, including repeated source tokens
+    // that point to the same note and equal pitches within a chord.
+    const byTime = new Map<string, Map<ScoreNote, JpwSourceNote>>();
+    const byPosition = new Map<number, JpwSourceNote>();
+    const key = (part: number, pitch: number, grace: boolean | undefined, tick: string) => `${part}/${pitch}/${grace}/${tick}`;
+    const needsPositions = anchors.some(anchor => anchor.absoluteTick === undefined && anchor.pitch === undefined);
+    for (const anchor of anchors) {
+      if (anchor.partIndex !== undefined && anchor.pitch !== undefined && anchor.absoluteTick !== undefined)
+        byTime.set(key(anchor.partIndex, anchor.pitch, anchor.grace, anchor.absoluteTick), new Map());
+    }
+    const first = anchors[0];
+    for (const source of this._sourceNotes) {
+      if (anchors.length === 1 && first.pitch !== undefined && source.note.pitch !== first.pitch) continue;
+      if (needsPositions && !byPosition.has(source.from)) byPosition.set(source.from, source);
+      if (byTime.size) byTime.get(key(source.partIndex, source.note.pitch, source.grace, source.note.absoluteTick.toString()))
+        ?.set(source.note, source);
+    }
     for (const anchor of anchors) {
       const temporal = anchor.partIndex === undefined
         || anchor.pitch === undefined
         || anchor.absoluteTick === undefined
         ? null
-        : [...new Map(this._sourceNotes.filter((candidate) =>
-          candidate.partIndex === anchor.partIndex
-          && candidate.note.pitch === anchor.pitch
-          && candidate.grace === anchor.grace
-          && candidate.note.absoluteTick.toString() === anchor.absoluteTick)
-          .map(candidate => [candidate.note, candidate])).values()]
+        : [...byTime.get(key(anchor.partIndex, anchor.pitch, anchor.grace, anchor.absoluteTick))!.values()]
           .sort((left, right) => {
             const notes = anchor.grace ? left.chord.graceNotes : left.chord.notes;
             return notes.indexOf(left.note) - notes.indexOf(right.note);
           })[anchor.pitchOccurrence ?? 0];
       const source = temporal ?? (anchor.absoluteTick === undefined && anchor.pitch === undefined
-        ? this._sourceNotes.find(candidate => candidate.from === anchor.position) : null);
+        ? byPosition.get(anchor.position) : null);
       if (source) {
         let visual = source.note;
         const visited = new Set<ScoreNote>();
@@ -5769,7 +5835,7 @@ export class App {
         this.addScoreSelection(source, anchor.verse, element ?? undefined, visual);
       }
     }
-    if (anchors.length > 0) this.syncCodeSelections(false);
+    this.syncCodeSelections(false);
   }
 
   private onEditorKeyDown(event: KeyboardEvent): boolean {
@@ -6017,8 +6083,6 @@ export class App {
     this.slashOptions = { ...this.slashOptions, voiceCount };
     if (wasSingleAltOne) next = embedSlashScoreOptions(next, this.slashOptions);
     this.setText(next);
-    clearTimeout(this.debounceTimer);
-    this.reload(this.getText());
     for (const ordinal of selectedOrdinals) {
       const source = this._sourceNotes[ordinal];
       const rendered = source ? this.painter.noteGroupEls(source.chord, source.note)[0] : undefined;
@@ -6317,8 +6381,10 @@ export class App {
     this.setStatus(ok ? `已将当前音改为 ${target.letter}` : "修改后的谱面暂时无法解析");
   }
 
-  private replaceDocumentText(next: string, anchors?: SelectionAnchor[], session?: ScoreSessionChange): boolean {
+  private replaceDocumentText(next: string, anchors?: SelectionAnchor[], session?: ScoreSessionChange,
+    prepared?: EditableDocumentParseResult): boolean {
     const before = this.getText();
+    const format = this.documentFormat, options = this.slashOptions;
     if (before === next) {
       // Score-input edits can change the live model while serializing back to
       // the exact same compact TXT spelling. Reparse anyway so metrical
@@ -6328,7 +6394,7 @@ export class App {
       // the canonical full value.
       if (anchors) this._pendingSelectionAnchors = anchors;
       clearTimeout(this.debounceTimer);
-      return this.reload(before);
+      return this.reload(before, prepared);
     }
     let prefix = 0;
     const shared = Math.min(before.length, next.length);
@@ -6346,7 +6412,9 @@ export class App {
     });
     if (anchors) this._pendingSelectionAnchors = anchors;
     clearTimeout(this.debounceTimer);
-    return this.reload(this.getText());
+    const committed = this.getText();
+    const sameDocument = committed === next && format === this.documentFormat && options === this.slashOptions;
+    return this.reload(committed, sameDocument ? prepared : undefined);
   }
 
   /**
@@ -6500,7 +6568,7 @@ export class App {
       );
       this.slashOptions = serialization.options;
       const rewritten = rewriteSlashDurationDirectives(
-        replaceSlashScoreLines(this.getText(), generated, this.documentFormat),
+        syncSlashSharedGrid(replaceSlashScoreLines(this.getText(), generated, this.documentFormat), generated),
         serialization.options,
       );
       // Keep the in-memory TXT options in sync with score-level objects that
@@ -6524,11 +6592,11 @@ export class App {
         fifths: mark.fifths,
       }));
       return embedSlashScoreOptionsFromScore(
-        preserveUnchangedSlashGroups(
-          this.getText(), rewritten, this.documentFormat, serialization.options,
-        ),
+        usesSlashSharedGrid(generated) ? rewritten
+          : preserveUnchangedSlashGroups(this.getText(), rewritten, this.documentFormat, serialization.options),
         score,
         serialization.options,
+        generated,
       );
     }
   }
@@ -6550,6 +6618,12 @@ export class App {
     });
   }
 
+  get documentName(): string {
+    const name = this.filePath ?? this._browserSaveHandle?.name ?? this._browserOpenHandle?.name
+      ?? this._suggestedSavePath;
+    return name?.split(/[\\/]/).pop() || this.painter.score.title.split("\n")[0].trim() || "未命名乐谱";
+  }
+
   workspaceSummary(): {
     documentName: string; format: string; position: string; pages: number; page: number;
     inputEnabled: boolean; waitingForInput: boolean; diagnostics: number; zoom: number;
@@ -6560,10 +6634,8 @@ export class App {
     const part = cursor?.partIndex ?? selection?.source.partIndex;
     const measure = cursor?.measureIndex ?? selection?.visualNote.chord.measure.index;
     const offset = cursor?.offset ?? selection?.visualNote.chord.position;
-    const name = this.filePath ?? this._browserSaveHandle?.name ?? this._browserOpenHandle?.name
-      ?? this._suggestedSavePath;
     return {
-      documentName: name?.split(/[\\/]/).pop() || this.painter.score.title.split("\n")[0].trim() || "未命名乐谱",
+      documentName: this.documentName,
       format: this.documentFormat === "jpw" ? "JPW 简谱" : this.documentFormat === "keyboard" ? "键盘谱" : "数字谱",
       position: part !== undefined && measure !== undefined && offset
         ? `${this.getPartLabel(part)} · 第 ${measure + 1} 小节 · ${this.formatBeatPosition(offset.plus(new Fraction(1)))} 拍`
@@ -6618,16 +6690,12 @@ export class App {
   private syncScoreSettingsButton(): void {
     const button = document.getElementById("btn-score-settings");
     if (!button) return;
-    const available = this.mode === "jp"
-      && this.documentFormat !== "jpw"
-      && this.slashOptions !== null;
+    const jpw = this.documentFormat === "jpw";
+    const available = this.mode === "jp" && (jpw || this.slashOptions !== null);
     button.classList.toggle("format-unavailable", !available);
     button.setAttribute("aria-disabled", String(!available));
-    button.title = available
-      ? "修改当前键盘谱或数字谱的识别、节奏、拍号、速度与标题设置"
-      : this.documentFormat === "jpw"
-        ? "JPW 格式不支持乐谱设置"
-        : "当前视图不支持乐谱设置";
+    button.title = !available ? "当前视图不支持乐谱设置"
+      : jpw ? "JPW 简谱：说明与格式转换" : "修改当前键盘谱或数字谱的识别、节奏、拍号、速度与标题设置";
   }
 
   private showToolbarNotice(message: string): void {
@@ -6655,11 +6723,16 @@ export class App {
   }
 
   async showScoreSettings(): Promise<void> {
-    if (this.mode !== "jp" || this.documentFormat === "jpw" || !this.slashOptions) {
+    if (this.mode === "jp" && this.documentFormat === "jpw") {
+      const current = this._saveSession.generation;
+      if (await requestCloseInspector() && this._saveSession.generation === current && this.mode === "jp" && this.documentFormat === "jpw") {
+        toggleJpwScorePopover(this);
+      }
+      return;
+    }
+    if (this.mode !== "jp" || !this.slashOptions) {
       this.syncScoreSettingsButton();
-      this.showToolbarNotice(this.documentFormat === "jpw"
-        ? "JPW 格式不支持乐谱设置"
-        : "当前视图不支持乐谱设置");
+      this.showToolbarNotice("当前视图不支持乐谱设置");
       return;
     }
     let current: SlashScoreOptions = {
@@ -6766,7 +6839,7 @@ export class App {
               options.voiceCount,
             );
             return rewriteSlashDurationDirectives(
-              replaceSlashScoreLines(text, generated, options.kind), options);
+              syncSlashSharedGrid(replaceSlashScoreLines(text, generated, options.kind), generated), options);
           };
           // Validate symbol precision with the original silence intact. Hiding
           // rests deliberately lengthens preceding notes, so comparing that
@@ -6898,6 +6971,11 @@ export class App {
       );
       return;
     }
+    if (!this.isStaffPreviewCurrent() && !this.reload(this.getText())) {
+      this.setStatus("当前文本尚不能解析，请修正后再转换格式。");
+      return;
+    }
+    const previousFormat = this.documentFormat;
     const score = this.painter.score;
     if (target === "jpw") {
       const text = this.slashDocumentAsJpw();
@@ -6978,11 +7056,10 @@ export class App {
       // identical.
       this.setText(embedSlashScoreOptionsFromScore(raw, score, options));
     }
-    this.filePath = null;
-    this._browserSaveHandle = null;
-    this._hasSavedCurrent = false;
+    // Switching parser choices in a mixed TXT (the early return above) retains its target.
+    // Regenerating a different TXT representation starts with a fresh destination.
+    if (previousFormat !== "jpw" && target !== "jpw") this.resetSaveDestination();
     this.setStatus(`当前谱子已转换为${target === "jpw" ? " JPW 简谱" : target === "keyboard" ? "键盘谱 TXT" : "数字谱 TXT"}`);
-    this._autoBackup.setTarget(null);
     this.syncSaveStateUi();
   }
 
@@ -7042,7 +7119,8 @@ export class App {
    * complete result has survived serialization and another parse. */
   private runScoreEdit(message: string, targets: readonly InputTarget[],
     mutate: (score: Score, targets: InputTarget[]) => MultiInputResult,
-    preserveDraftRests = false, allowSelection = false): boolean {
+    preserveDraftRests = false, allowSelection = false,
+    verifyTuplet?: (score: Score) => boolean): boolean {
     if (!this._input.enabled && !(allowSelection && this.interactionMode === "select")) return false;
     if (!targets.length || this.mode !== "jp") return false;
     if (this.debounceTimer !== undefined || this.previewDirty) {
@@ -7085,10 +7163,15 @@ export class App {
       const nextOptions = this.slashOptions;
       this.slashOptions = previousOptions;
       if (next === null) { this.setStatus("这组修改无法保存为当前文本格式，乐谱未修改"); return false; }
-      const verified = parseEditableDocument(next, this.documentFormat, nextOptions)?.score;
-      const verifiedTargets = verified ? rebindInputTargets(verified, result.targets) : [];
-      if (!verified || verifiedTargets.length !== dedupeInputTargets(result.targets).length) {
+      const prepared = parseEditableDocument(next, this.documentFormat, nextOptions);
+      const verifiedTargets = prepared ? rebindInputTargets(prepared.score, result.targets) : [];
+      if (!prepared || verifiedTargets.length !== dedupeInputTargets(result.targets).length) {
         this.setStatus("保存验证未能保留全部编辑目标，乐谱未修改");
+        return false;
+      }
+      const verified = prepared.score;
+      if (verifyTuplet && !verifyTuplet(verified)) {
+        this.setStatus("保存验证未能保留连音组及其成员，乐谱未修改");
         return false;
       }
       if (expectedTimings !== null && scoreNoteTimingFingerprint(verified) !== expectedTimings) {
@@ -7100,7 +7183,7 @@ export class App {
       const primary = verifiedTargets[verifiedTargets.length - 1];
       const afterSession: ScoreSessionSnapshot = { enabled: this._input.enabled, mode: this.interactionMode, targets: verifiedTargets,
         cursor: primary ? { ...primary, targets: verifiedTargets, primaryTargetIndex: verifiedTargets.length - 1 } : null };
-      if (!this.replaceDocumentText(next, anchors, { before: beforeSession, after: afterSession })) {
+      if (!this.replaceDocumentText(next, anchors, { before: beforeSession, after: afterSession }, prepared)) {
         this.slashOptions = previousOptions;
         return false;
       }
@@ -7511,14 +7594,19 @@ export class App {
           widthPt: svg.viewBox.baseVal.width * 72 / 96,
           heightPt: svg.viewBox.baseVal.height * 72 / 96 })) };
     }
-    return { surface: "jianpu", currentPage: this.pageIndex,
-      pages: this.painter.layout.pages.map((_, page) => {
-        const mounted = this.pageEls[page]?.querySelector<SVGSVGElement>("svg");
-        const svg = mounted ? mounted.cloneNode(true) as SVGSVGElement : this.painter.renderDetachedPage(page);
-        if (!options.includeRhythmGuides) svg.querySelectorAll(".rhythm-guide-line,.rhythm-guide-tick").forEach(element => element.remove());
-        svg.querySelectorAll(".score-input-cursor,.score-selection-box,.score-selection-hit").forEach(element => element.remove());
-        return { page, svg };
-      }) };
+    const detached = new WeakMap<PageItem, SVGGElement>();
+    const pages = this.painter.layout.pages.map((_, page) => {
+      const mounted = this.pageEls[page]?.querySelector<SVGSVGElement>("svg");
+      const svg = mounted ? mounted.cloneNode(true) as SVGSVGElement : this.painter.renderDetachedPage(page, detached);
+      if (!options.includeRhythmGuides) svg.querySelectorAll(".rhythm-guide-line,.rhythm-guide-tick").forEach(element => element.remove());
+      svg.querySelectorAll(".score-input-cursor,.score-selection-box,.score-selection-hit").forEach(element => element.remove());
+      return { page, svg };
+    });
+    if (this._pageViewport) {
+      this.applyScoreVoiceColors(detached);
+      this.applySoftDeletedClasses(detached);
+    }
+    return { surface: "jianpu", currentPage: this.pageIndex, pages };
   }
 
   selectStaffPreviewNote(ref: StaffNoteRef, options: { additive?: boolean } = {}): boolean {
@@ -7658,10 +7746,9 @@ export class App {
       }
       sourceNotes = roots;
     }
-    this._textPlayback?.show(this._sourceNotes.filter(source => sourceNotes
-      ? sourceNotes.has(source.note) : playing.has(source.chord)));
+    this._textPlayback?.show(this.playbackSourceRanges(sourceNotes ?? playing));
     const playbackPage = chords?.[0] ? this.painter.pageForChord(chords[0], pass) : null;
-    if (playbackPage !== null && this._touchPageVirtualization && this.scorePane.dataset.staffFollow !== "paused"
+    if (playbackPage !== null && this._pageViewport && this.scorePane.dataset.staffFollow !== "paused"
       && !this.scorePane.hidden) this._pageViewport?.ensure(playbackPage);
     const page = this.painter.highlightChords(chords, pass, notes);
     if (chords && chords.length > 0 && page !== null && this.scorePane.dataset.staffFollow !== "paused" && !this.scorePane.hidden && this.scorePane.getClientRects().length > 0) {
@@ -7671,6 +7758,23 @@ export class App {
         : this.painter.chordGroupEl(chords[0], pass);
       if (target) scrollPlaybackTarget(this.scorePane, target);
     }
+  }
+
+  private playbackSourceRanges(active: ReadonlySet<ScoreNote | Chord>): JpwSourceNote[] {
+    if (!active.size) return [];
+    if (!this.playbackSources) {
+      this.playbackSources = new Map();
+      for (const source of this._sourceNotes) {
+        for (const model of [source.note, source.chord]) {
+          const matches = this.playbackSources.get(model);
+          if (matches) matches.push(source);
+          else this.playbackSources.set(model, [source]);
+        }
+      }
+    }
+    const ranges: JpwSourceNote[] = [];
+    for (const model of active) for (const source of this.playbackSources.get(model) ?? []) ranges.push(source);
+    return ranges.sort((left, right) => left.from - right.from || left.to - right.to);
   }
 
   private onPlayState(state: PlayState): void {
@@ -7964,8 +8068,8 @@ export class App {
   }
 
   async restoreMobileDraft(record: MobileDraftRecord): Promise<boolean> {
-    const opening = this.captureSaveSnapshot();
-    if (!(await this.confirmDocumentReplacement("恢复本机草稿")) || !this._saveSession.isCurrent(opening)) return false;
+    const current = this.beginDocumentRead();
+    if (!(await this.confirmDocumentReplacement("恢复本机草稿")) || !current()) return false;
     this.restoreRawBackup(record.text, null, record.name, record);
     await this.flushMobileDraft();
     return true;
@@ -7978,15 +8082,18 @@ export class App {
   private syncSaveStateUi(): void {
     const button = document.getElementById("btn-save");
     if (button) {
-      button.dataset.unsaved = String(this.hasUnsavedChanges());
-      button.title = this.hasUnsavedChanges() ? "保存（有未保存的修改）" : "保存";
+      const dirty = this.hasUnsavedChanges();
+      button.dataset.unsaved = String(dirty);
+      button.title = dirty ? "保存（有未保存的修改）" : "保存";
     }
   }
 
-  private finishDocumentReplacement(path: string | null, originalText: string | null = null): void {
-    this.setImportedFileSource(path);
+  private finishDocumentReplacement(path: string | null, originalText: string | null = null,
+    openedHandle: BrowserFileHandle | null = null, current?: () => boolean): void {
+    this.setImportedFileSource(path, openedHandle);
     const content = this.saveContent();
-    this._saveSession.begin(content, originalText === null ? null : { ...content, text: originalText });
+    this._saveSession.begin(content, originalText === null ? null : { ...content, text: originalText.replace(/\r\n?/g, "\n") });
+    this._committedFileRead = current;
     getMobileDraftSession(this)?.beginDocument();
     this.syncSaveStateUi();
   }
@@ -8053,6 +8160,7 @@ export class App {
 
   async showBackupHistory(): Promise<void> {
     if (!isTauriRuntime()) { await showMessageDialog("恢复历史", "恢复历史仅在桌面版中可用。"); return; }
+    const current = this.beginDocumentRead();
     let path = this.filePath ?? this._suggestedSavePath;
     if (path && !isJpwFile(path) && !isSlashFile(path)) path = null;
     if (!path) {
@@ -8063,6 +8171,7 @@ export class App {
     }
     try {
       const records = await listNativeBackups(path);
+      if (!current()) return;
       if (!records.length) { await showMessageDialog("恢复历史", "这个项目尚无恢复副本。桌面版开启自动保存并正式保存项目后，才会建立历史。"); return; }
       const selected = await showInputDialog({ title: "恢复历史", message: "恢复为一份未保存的副本；原项目文件不会被覆盖。",
         fields: [{ name: "version", label: "历史版本", value: records[0].id,
@@ -8070,7 +8179,7 @@ export class App {
         confirmText: "恢复为副本" });
       if (!selected) return;
       const bytes = await readNativeBackup(path, selected.version);
-      if (!(await this.confirmDocumentReplacement("恢复历史版本"))) return;
+      if (!current() || !(await this.confirmDocumentReplacement("恢复历史版本")) || !current()) return;
       const record = records.find(item => item.id === selected.version);
       if (!record) return;
       const text = decodeJpwabc(bytes);
@@ -8112,6 +8221,7 @@ export class App {
       this.painter = new JinpuPainter(this.fontSize);
       this.configurePainter(this.painter);
       this._sourceNotes = [];
+      this.playbackSources = null;
       this._input.setEnabled(this.painter.score, false, this.activeTimingDivision());
       this.staffStale();
       this.staffModelChanged();
@@ -8121,7 +8231,7 @@ export class App {
     this.documentFormat = format;
     this.slashOptions = options;
     this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: 0 } });
-    const rendered = this.reload(text);
+    const rendered = this.reload(this.getText());
     const needsRepair = !rendered || this._slashTimingDiagnostics.length > 0;
     if (needsRepair) {
       clearPreview();
@@ -8143,12 +8253,12 @@ export class App {
   async importBytes(
     bytes: Uint8Array,
     name: string,
-    settings?: { skipMusicXmlDialog?: boolean },
+    settings?: { skipMusicXmlDialog?: boolean; current?: () => boolean; openedHandle?: BrowserFileHandle },
   ): Promise<boolean> {
     const originalName = name;
-    const opening = this.captureSaveSnapshot();
-    const canReplace = async (): Promise<boolean> => this._saveSession.isCurrent(opening)
-      && await this.confirmDocumentReplacement("导入另一份乐谱") && this._saveSession.isCurrent(opening);
+    const current = settings?.current ?? this.beginDocumentRead();
+    if (!current()) return false;
+    const canReplace = async (): Promise<boolean> => current() && await this.confirmDocumentReplacement("导入另一份乐谱");
     let importKind = classifyImportFile(name);
     if (importKind === "midi") {
       try {
@@ -8156,6 +8266,7 @@ export class App {
         if (!parsed.title) parsed.title = fileStem(name);
         const analysis = analyzeMidi(parsed);
         const options = await showMidiImportDialog(parsed, analysis, name);
+        if (!current()) return false;
         if (!options) {
           this.setStatus("已取消 MIDI 导入");
           return false;
@@ -8228,7 +8339,7 @@ export class App {
           }));
           preparedSlash = { text: slashText, options: slashOptions };
         }
-        if (!(await canReplace()) || !this._saveSession.isCurrent(opening)) return false;
+        if (!(await canReplace()) || !current()) return false;
         this._clearRecognition();
         this._prepareEditableJpMode();
         if (preparedJp) {
@@ -8236,7 +8347,7 @@ export class App {
           this._applyImportedJp(preparedJp.text);
           this._disablePhrase();
         } else if (preparedSlash) this._applyImportedSlash(preparedSlash.text, preparedSlash.options, score);
-        this.finishDocumentReplacement(originalName);
+        this.finishDocumentReplacement(originalName, null, settings?.openedHandle, current);
         const details = [
           summary.layoutMode === "ensemble"
             ? `总谱 ${summary.instrumentCount} 种乐器 / ${summary.partCount} 个声部`
@@ -8255,7 +8366,7 @@ export class App {
         if (summary.warnings.length) details.push(summary.warnings.join("；"));
         this.setStatus(`MIDI 导入完成：${details.join("，")}`);
       } catch (e) {
-        this._reportImportFailure("MIDI", e);
+        if (current()) this._reportImportFailure("MIDI", e);
         return false;
       }
       return true;
@@ -8269,6 +8380,7 @@ export class App {
         let prepared: Awaited<ReturnType<typeof showSlashScoreImportDialog>>;
         if (analysis.measureCount === 0 && analyzeAddSlashes(source, { kind: hintedKind }).detected) {
           const converted = await showAddSlashesDialog(source, name, "import", hintedKind);
+          if (!current()) return false;
           if (converted) {
             source = converted.text;
             prepared = await showSlashScoreImportDialog(source, analyzeSlashScore(source), name, converted.options);
@@ -8277,17 +8389,18 @@ export class App {
           if (analysis.measureCount === 0) throw new Error("没有找到可导入的谱行；可通过“文件 → 添加斜杠”粘贴文本并检查时值规则。");
           prepared = await showSlashScoreImportDialog(source, analysis, name, hintedKind ? { kind: hintedKind } : undefined);
         }
+        if (!current()) return false;
         if (!prepared) {
           this.setStatus("已取消斜杠谱导入");
           return false;
         }
-        if (!(await canReplace()) || !this._saveSession.isCurrent(opening)) return false;
+        if (!(await canReplace()) || !current()) return false;
         source = prepared.text;
         const options = prepared.options;
         this._clearRecognition();
         this._prepareEditableJpMode();
         this._applyImportedSlash(source, options);
-        this.finishDocumentReplacement(originalName, originalText);
+        this.finishDocumentReplacement(originalName, originalText, settings?.openedHandle, current);
         const summary = parseSlashScore(source, options).summary;
         const details = [
           summary.kind === "keyboard" ? "键盘谱" : "数字谱",
@@ -8301,7 +8414,7 @@ export class App {
         if (summary.warnings.length) details.push(summary.warnings.join("；"));
         this.setStatus(`斜杠谱导入完成：${details.join("，")}`);
       } catch (e) {
-        this._reportImportFailure("斜杠谱", e);
+        if (current()) this._reportImportFailure("斜杠谱", e);
         return false;
       }
       return true;
@@ -8342,6 +8455,7 @@ export class App {
         const options = settings?.skipMusicXmlDialog
           ? this._defaultMusicXmlImportOptions(score, defaultMixed)
           : await showMusicXmlImportDialog(score, originalName, defaultMixed);
+        if (!current()) return false;
         if (!options) {
           this.setStatus("已取消 MusicXML 导入");
           return false;
@@ -8426,15 +8540,15 @@ export class App {
           preparedSlash = { text: slashText, options: slashOptions };
         }
         let preparedMixedPainter: MixedPainter | null = null;
+        let mixedPages: SVGSVGElement[] | null = null;
         if (options.outputFormat === "mixed") {
           preparedMixedPainter = new MixedPainter();
           preparedMixedPainter.hideBarNumber = this.mixedHideBarNumber;
           await preparedMixedPainter.load(xml);
-          for (let page = 0; page < preparedMixedPainter.pageCount; page++) {
-            preparedMixedPainter.renderPage(page);
-          }
+          if (!current()) return false;
+          mixedPages = Array.from({ length: preparedMixedPainter.pageCount }, (_, page) => preparedMixedPainter!.renderPage(page));
         }
-        if (!(await canReplace()) || !this._saveSession.isCurrent(opening)) return false;
+        if (!(await canReplace()) || !current()) return false;
         this._autoBackup.setTarget(null);
         this._clearRecognition();
         this._prepareEditableJpMode();
@@ -8443,20 +8557,20 @@ export class App {
         this._hasSavedCurrent = false;
 
         this._lastImportMeta = meta;
-        this._applyImportedJp(text);
+        this._applyImportedJp(text, options);
         this.mixedXmlText = xml;
         this._mixedPainter = preparedMixedPainter;
         if (this._mixedBtnEl) this._mixedBtnEl.disabled = false;
 
-        if (options.outputFormat === "mixed") {
+        if (preparedMixedPainter && mixedPages) {
           this.mode = "mixed";
           this._setMixedLayout(true);
           if (this._mixedBtnEl) this._mixedBtnEl.textContent = "简谱";
-          await this._renderMixedPages(true);
+          this.displayMixedPages(preparedMixedPainter, mixedPages);
         } else if (preparedSlash) {
           this._applyImportedSlash(preparedSlash.text, preparedSlash.options, score);
         }
-        this.finishDocumentReplacement(originalName);
+        this.finishDocumentReplacement(originalName, null, settings?.openedHandle, current);
         const outputName = options.outputFormat === "mixed"
           ? "MusicXML 五线谱混排"
           : options.outputFormat === "jpw"
@@ -8467,17 +8581,16 @@ export class App {
           + `${score.parts[0]?.measures.length ?? 0} 小节，${outputName}`,
         );
       } catch (e) {
-        this._reportImportFailure("MusicXML", e);
+        if (current()) this._reportImportFailure("MusicXML", e);
         return false;
       }
       return true;
     } else {
       try {
-        const text = decodeJpwabc(bytes);
-        if (isJpwFile(name) && !JpwFile.fromString(text)) {
-          throw new Error("JPW 文件缺少有效的 .Title 或 .Voice 段落");
-        }
-        if (!(await canReplace()) || !this._saveSession.isCurrent(opening)) return false;
+        const text = decodeJpwabc(bytes).replace(/\r\n?/g, "\n");
+        const parsed = parseEditableDocument(text, "jpw", null);
+        if (!parsed) throw new Error("JPW 文件缺少可解析的声部（.Voice）");
+        if (!(await canReplace()) || !current()) return false;
         this._clearRecognition();
         this.mixedXmlText = null;
         this._mixedPainter = null;
@@ -8490,11 +8603,11 @@ export class App {
         }
         this.documentFormat = "jpw";
         this.slashOptions = null;
-        this.setText(text);
+        this.setText(text, parsed);
         this.resetDocumentUndo();
-        this.finishDocumentReplacement(originalName, text);
+        this.finishDocumentReplacement(originalName, text, settings?.openedHandle, current);
       } catch (e) {
-        this._reportImportFailure("JPW", e);
+        if (current()) this._reportImportFailure("JPW", e);
         return false;
       }
     }
@@ -8603,16 +8716,14 @@ export class App {
 
   /** Open a draft conversion; source and the current score change only on import. */
   async addSlashes(): Promise<void> {
-    const opening = this.captureSaveSnapshot();
-    const current = this.getText();
-    const seed = this.documentFormat !== "jpw" && analyzeSlashScore(current).measureCount === 0
-      ? current : "";
+    const current = this.beginDocumentRead();
+    const text = this.getText();
+    const seed = this.documentFormat !== "jpw" && analyzeSlashScore(text).measureCount === 0 ? text : "";
     const converted = await showAddSlashesDialog(seed, "添加斜杠.txt", "manual");
-    if (!converted) return;
+    if (!converted || !current()) return;
     const prepared = await showSlashScoreImportDialog(converted.text, analyzeSlashScore(converted.text), "添加斜杠.txt", converted.options);
     if (!prepared) return;
-    if (!this._saveSession.isCurrent(opening) || !(await this.confirmDocumentReplacement("导入补斜杠的乐谱"))
-        || !this._saveSession.isCurrent(opening)) return;
+    if (!current() || !(await this.confirmDocumentReplacement("导入补斜杠的乐谱")) || !current()) return;
     this._clearRecognition();
     this._prepareEditableJpMode();
     this.setImportedFileSource(null);
@@ -8623,12 +8734,14 @@ export class App {
   }
 
   /** 导入 MusicXML/OMR 得到的默认（原始排版）文本：缓存以便乐句排版无损切回，并启用切换按钮。 */
-  private _applyImportedJp(text: string): void {
+  private _applyImportedJp(text: string, phraseOptions: MusicXmlImportOptions | null = null): void {
     this.documentFormat = "jpw";
     this.slashOptions = null;
     this._origLayoutText = text;
+    this._phraseLayoutText = null;
+    this._phraseImportOptions = phraseOptions;
     this._phraseOn = false;
-    if (this._phraseBtnEl) { this._phraseBtnEl.disabled = false; this._phraseBtnEl.textContent = "乐句排版"; }
+    if (this._phraseBtnEl) { this._phraseBtnEl.disabled = !phraseOptions; this._phraseBtnEl.textContent = "乐句排版"; }
     this.setText(text);
     this.resetDocumentUndo();
   }
@@ -8662,6 +8775,8 @@ export class App {
 
   private _disablePhrase(): void {
     this._origLayoutText = null;
+    this._phraseLayoutText = null;
+    this._phraseImportOptions = null;
     this._phraseOn = false;
     if (this._phraseBtnEl) { this._phraseBtnEl.disabled = true; this._phraseBtnEl.textContent = "乐句排版"; }
   }
@@ -8673,7 +8788,31 @@ export class App {
 
   /** 在「原始排版」与「乐句排版」间切换（保留原始排版文本，无损切回）。 */
   togglePhrase(): void {
-    if (!this.mixedXmlText || !this._origLayoutText) return;
+    if (!this.mixedXmlText || !this._origLayoutText || !this._phraseImportOptions || this.documentFormat !== "jpw") return;
+    if (this._phraseLayoutText === null) {
+      try {
+        const score = loadMusicXml(this.mixedXmlText);
+        this._applyMusicXmlImportOptions(score, this._phraseImportOptions);
+        this._phraseLayoutText = scoreToJpwabc(score, { phrase: true });
+      } catch (error) {
+        this.setStatus(`乐句排版失败：${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+    }
+    const from = this._phraseOn ? this._phraseLayoutText : this._origLayoutText;
+    const to = this._phraseOn ? this._origLayoutText : this._phraseLayoutText;
+    const edit = phraseLayoutEdits(this.getText(), from, to);
+    let prepared: EditableDocumentParseResult | null = null;
+    if (edit.verifyLyrics) {
+      const state = this.view.state;
+      const proposed = state.changes(edit.changes).apply(state.doc).toString();
+      prepared = checkPhraseLyricPlacement(this.getText(), proposed, this.isStaffPreviewCurrent() ? this.painter.score : undefined);
+      if (!prepared) edit.conflicts.push(".Words");
+    }
+    if (edit.conflicts.length) {
+      this.setStatus(`未切换排版：${edit.conflicts.join("、")} 含有手动修改，当前谱文已保留。`);
+      return;
+    }
     // 乐句排版要看的是排版结果 → 先退出识别/混排叠加视图，回到简谱模式，否则 reload 直接返回不重排。
     if (this.mode === "recognize") {
       this.mode = "jp";
@@ -8684,20 +8823,9 @@ export class App {
       this._setMixedLayout(false);
       if (this._mixedBtnEl) this._mixedBtnEl.textContent = "混排";
     }
-    if (this._phraseOn) {
-      this._phraseOn = false;
-      if (this._phraseBtnEl) this._phraseBtnEl.textContent = "乐句排版";
-      this.setText(this._origLayoutText);
-    } else {
-      try {
-        const score = loadMusicXml(this.mixedXmlText);
-        this.setText(scoreToJpwabc(score, { phrase: true }));
-        this._phraseOn = true;
-        if (this._phraseBtnEl) this._phraseBtnEl.textContent = "原始排版";
-      } catch (e) {
-        console.error("phrase relayout failed", e);
-      }
-    }
+    this.view.dispatch({ changes: edit.changes, effects: phraseLayoutChange.of(!this._phraseOn),
+      annotations: isolateHistory.of("full") });
+    this.reload(this.getText(), prepared ?? undefined);
   }
 
   /** Register the #btn-mixed element so App can enable/disable it. */
@@ -8959,22 +9087,24 @@ export class App {
     document.getElementById("body")?.classList.toggle("mixed", on);
   }
 
-  private async _renderMixedPages(alreadyLoaded = false): Promise<void> {
+  private async _renderMixedPages(): Promise<void> {
+    const xml = this.mixedXmlText;
+    if (!xml) return;
+    const painter = this._mixedPainter ??= new MixedPainter();
+    painter.hideBarNumber = this.mixedHideBarNumber;
+    await painter.load(xml);
+    if (this.mode !== "mixed" || this._mixedPainter !== painter) return;
+    this.displayMixedPages(painter, Array.from({ length: painter.pageCount }, (_, page) => painter.renderPage(page)));
+  }
+
+  private displayMixedPages(painter: MixedPainter, pages: SVGSVGElement[]): void {
     this._pageViewport?.dispose();
     this._pageViewport = null;
-    if (!this._mixedPainter) {
-      this._mixedPainter = new MixedPainter();
-    }
-    this._mixedPainter.hideBarNumber = this.mixedHideBarNumber;
-    if (this.mixedXmlText && !alreadyLoaded) {
-      await this._mixedPainter.load(this.mixedXmlText);
-    }
     // Portrait paper sized from the MusicXML page dimensions.
-    const aspect = `${this._mixedPainter.pageWidthTenths} / ${this._mixedPainter.pageHeightTenths}`;
+    const aspect = `${painter.pageWidthTenths} / ${painter.pageHeightTenths}`;
     this.scorePane.replaceChildren();
     this.pageEls = [];
-    for (let i = 0; i < this._mixedPainter.pageCount; i++) {
-      const svg = this._mixedPainter.renderPage(i);
+    for (const svg of pages) {
       svg.style.width = "100%";
       svg.style.display = "block";
       const wrap = document.createElement("div");
@@ -9005,19 +9135,38 @@ export class App {
     }
   }
 
-  /** Start a new document/file session; the first Save still asks for a target. */
-  setImportedFileSource(path: string | null, handle: BrowserFileHandle | null = null): void {
+  private resetSaveDestination(): void {
+    this._committedFileRead = undefined;
+    this._saveSession.invalidateWrites();
+    for (const cancel of this._cancelSavePickers) cancel();
+    this._pendingSaves.clear();
     this._autoBackup.setTarget(null);
     this.filePath = null;
-    this._suggestedSavePath = path;
-    this._browserOpenHandle = handle;
     this._browserSaveHandle = null;
     this._hasSavedCurrent = false;
   }
 
+  /** Capture the choice before the picker, file read, example fetch or recognition starts. */
+  beginDocumentRead(): () => boolean {
+    const sequence = ++this._fileReadSequence;
+    const generation = this._saveSession.generation;
+    // Its own successful import starts a new save session. The caller may still attach
+    // recognition results or remember a native path until another read or conversion.
+    const current = (): boolean => sequence === this._fileReadSequence
+      && (generation === this._saveSession.generation || this._committedFileRead === current);
+    return current;
+  }
+
+  /** Start a new document/file session; the first Save still asks for a target. */
+  setImportedFileSource(path: string | null, handle: BrowserFileHandle | null = null): void {
+    this.resetSaveDestination();
+    this._suggestedSavePath = path;
+    this._browserOpenHandle = handle;
+  }
+
   /** 启动时尝试复读上次打开的文件（仅 Tauri）。返回 true 表示已加载，false 则保持示例文本。 */
   async tryRestoreLastFile(): Promise<boolean> {
-    if (!isTauriRuntime()) return false;
+    if (!isTauriRuntime() || this._fileReadSequence !== 0) return false;
     let path: string | null;
     try {
       path = localStorage.getItem(App.LAST_FILE_KEY);
@@ -9025,52 +9174,63 @@ export class App {
       return false;
     }
     if (!path) return false;
+    const current = this.beginDocumentRead();
     try {
       const { readFile } = await import("@tauri-apps/plugin-fs");
       const bytes = await readFile(path);
-      return await this.importBytes(bytes, path);
+      return await this.importBytes(bytes, path, { current });
     } catch {
       // 文件已被移动/删除/不可读 — 忘掉它，回退到示例
-      this.clearLastFile();
+      if (current()) this.clearLastFile();
       return false;
     }
   }
 
   async openFile(): Promise<void> {
+    const current = this.beginDocumentRead();
     if (isTauriRuntime()) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const { readFile } = await import("@tauri-apps/plugin-fs");
-      const sel = await open({
-        multiple: false,
-        filters: [{ name: SCORE_OPEN_DESCRIPTION, extensions: [...SCORE_OPEN_TAURI_EXTENSIONS] }],
-      });
-      if (typeof sel !== "string") return;
-      const bytes = await readFile(sel);
-      if (!(await this.importBytes(bytes, sel))) return;
-      if (!isMidiFile(sel)) this.rememberLastFile(sel);
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const { readFile } = await import("@tauri-apps/plugin-fs");
+        const sel = await open({
+          multiple: false,
+          filters: [{ name: SCORE_OPEN_DESCRIPTION, extensions: [...SCORE_OPEN_TAURI_EXTENSIONS] }],
+        });
+        if (typeof sel !== "string" || !current()) return;
+        const bytes = await readFile(sel);
+        if (!(await this.importBytes(bytes, sel, { current })) || !current()) return;
+        if (!isMidiFile(sel)) this.rememberLastFile(sel);
+      } catch (error) {
+        if (current() && !isFilePickerCancellation(error)) this.setStatus(`打开失败：${error instanceof Error ? error.message : String(error)}`);
+      }
     } else {
       const picker = (window as unknown as {
         showOpenFilePicker?: (options: unknown) => Promise<BrowserFileHandle[]>;
       }).showOpenFilePicker;
       if (picker) {
+        let selected = false;
         try {
-          const [handle] = await picker({
+          const [handle] = await picker.call(window, {
             multiple: false,
             types: [{
               description: SCORE_OPEN_DESCRIPTION,
               accept: SCORE_OPEN_PICKER_ACCEPT,
             }],
           });
-          if (!handle) return;
+          if (!handle || !current()) return;
+          selected = true;
           const file = await handle.getFile();
           const buf = isTouchWorkspace()
             ? await (await import("./mobile-import")).readMobileFile(file)
             : new Uint8Array(await file.arrayBuffer());
-          if (!(await this.importBytes(buf, file.name))) return;
-          this._browserOpenHandle = handle;
+          await this.importBytes(buf, file.name, { current, openedHandle: handle });
           return;
         } catch (reason) {
-          if (reason instanceof DOMException && reason.name === "AbortError") return;
+          if (!current() || isFilePickerCancellation(reason)) return;
+          if (selected) {
+            this.setStatus(`打开失败：${reason instanceof Error ? reason.message : String(reason)}`);
+            return;
+          }
           console.warn("File System Access open failed; falling back to input", reason);
         }
       }
@@ -9089,10 +9249,10 @@ export class App {
             ? await (await import("./mobile-import")).readMobileFile(file)
             : new Uint8Array(await file.arrayBuffer());
           if (isTouchWorkspace() && isRecognitionFile(file.name, file.type)) {
-            await this.recognizeBytes("musicpp", { bytes: buf, mime: file.type || undefined });
-          } else await this.importBytes(buf, file.name);
+            await this.recognizeBytes("musicpp", { bytes: buf, mime: file.type || undefined }, current);
+          } else await this.importBytes(buf, file.name, { current });
         } catch (error) {
-          this.setStatus(isFilePickerCancellation(error) ? "已取消读取文件" : `打开失败：${error instanceof Error ? error.message : String(error)}`);
+          if (current()) this.setStatus(isFilePickerCancellation(error) ? "已取消读取文件" : `打开失败：${error instanceof Error ? error.message : String(error)}`);
         } finally { input.remove(); }
       };
       input.click();
@@ -9100,9 +9260,9 @@ export class App {
   }
 
   async createDocument(kind: "jpw" | SlashScoreKind): Promise<void> {
-    const opening = this.captureSaveSnapshot();
+    const current = this.beginDocumentRead();
     if (kind === "jpw") {
-      if (!(await this.confirmDocumentReplacement("新建乐谱")) || !this._saveSession.isCurrent(opening)) return;
+      if (!(await this.confirmDocumentReplacement("新建乐谱")) || !current()) return;
       this.stopPlayback();
       this._clearRecognition();
       this._prepareEditableJpMode();
@@ -9133,12 +9293,12 @@ export class App {
     const text = slashScoreTemplate(kind);
     const analysis = analyzeSlashScore(text);
     const prepared = await showSlashScoreImportDialog(text, analysis, `新建${kind === "keyboard" ? "键盘谱" : "数字谱"}.txt`, { kind });
+    if (!current()) return;
     if (!prepared) {
       this.setStatus("已取消创建");
       return;
     }
-    if (!this._saveSession.isCurrent(opening) || !(await this.confirmDocumentReplacement("新建乐谱"))
-        || !this._saveSession.isCurrent(opening)) return;
+    if (!current() || !(await this.confirmDocumentReplacement("新建乐谱")) || !current()) return;
     this.stopPlayback();
     this._clearRecognition();
     this._prepareEditableJpMode();
@@ -9151,25 +9311,27 @@ export class App {
 
   // ---------------- OMR：从图片识别简谱 ----------------
   async openRecognitionFile(source: "files" | "photos" | "camera" = "files"): Promise<void> {
+    const current = this.beginDocumentRead();
     try {
       const file = await pickRecognitionFile(source);
-      if (!file) return;
+      if (!file || !current()) return;
       const bytes = await readMobileFile(file);
-      await this.recognizeBytes("musicpp", { bytes, mime: file.type || undefined });
+      await this.recognizeBytes("musicpp", { bytes, mime: file.type || undefined }, current);
     } catch (error) {
-      this.setStatus(isFilePickerCancellation(error) ? "已取消识谱" : `识谱文件读取失败：${error instanceof Error ? error.message : String(error)}`);
+      if (current()) this.setStatus(isFilePickerCancellation(error) ? "已取消识谱" : `识谱文件读取失败：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   /** 已取得图片字节后的识别核心（供拖拽识别复用）。
    *  musicpp 本地路额外保留二值图+识别结果并自动进入识别模式叠加核对；gemini 路只导入排版。 */
-  async recognizeBytes(method: OmrMethod, picked: { bytes: Uint8Array; mime?: string; path?: string | null }): Promise<boolean> {
+  async recognizeBytes(method: OmrMethod, picked: { bytes: Uint8Array; mime?: string; path?: string | null },
+    current = this.beginDocumentRead()): Promise<boolean> {
+    if (!current()) return false;
     if (method === "gemini" && !agyAvailable()) {
       this.setStatus("Gemini 识别需要桌面版（Antigravity CLI / agy），浏览器内不可用");
       return false;
     }
     const label = method === "gemini" ? "Gemini" : "musicpp";
-    const opening = this.captureSaveSnapshot();
     this.setStatus(`识别中（${label}）…可能需要几十秒`);
     try {
       const t0 = performance.now();
@@ -9178,15 +9340,15 @@ export class App {
         if (!isTauriRuntime() && isTouchWorkspace()) {
           const { recognizeMobilePages } = await import("../omr/mobile-recognize");
           const result = await recognizeMobilePages(picked.bytes, picked.mime);
+          if (!current()) return false;
           if (!result) { this.setStatus("已取消识谱"); return false; }
           recognized = { musicxml: result.musicxml, pageCount: result.pageCount, ...result.overlay };
         } else recognized = await recognizeMusicppDetailed(picked.bytes, picked.mime);
-        if (!this._saveSession.isCurrent(opening)) { this.setStatus("当前文档已改变，本次识别结果没有替换它。"); return false; }
         if (!(await this.importBytes(
           new TextEncoder().encode(recognized.musicxml),
           "omr.musicxml",
-          { skipMusicXmlDialog: true },
-        ))) return false; // 先导入（会清旧识别）
+          { skipMusicXmlDialog: true, current },
+        )) || !current()) return false; // 先导入（会清旧识别）
         if (recognized.bin && recognized.score) {
           this._recogBin = recognized.bin;
           this._recogScore = recognized.score;
@@ -9200,12 +9362,13 @@ export class App {
         if (!(await this.importBytes(
           new TextEncoder().encode(musicxml),
           "omr.musicxml",
-          { skipMusicXmlDialog: true },
-        ))) return false;
+          { skipMusicXmlDialog: true, current },
+        )) || !current()) return false;
         this.setStatus(`识别完成（${label}，${(ms / 1000).toFixed(1)}s）`);
       }
       return true;
     } catch (e) {
+      if (!current()) return false;
       if (isFilePickerCancellation(e)) { this.setStatus("已取消识谱，当前乐谱没有更改。"); return false; }
       console.error("OMR failed", e);
       this.setStatus("识别失败：" + (e instanceof Error ? e.message : String(e)));
@@ -9213,48 +9376,30 @@ export class App {
     }
   }
 
-  async saveFile(): Promise<SaveResult> {
-    if (this._saveInFlight) return this._saveInFlight;
-    this._saveInFlight = this.performSave(true).finally(() => { this._saveInFlight = null; });
-    return this._saveInFlight;
-  }
+  saveFile(): Promise<SaveResult> { return this.startSave(true); }
 
-  async saveFileAs(): Promise<SaveResult> {
-    if (this._saveInFlight) return this._saveInFlight;
-    this._saveInFlight = this.performSave(false).finally(() => { this._saveInFlight = null; });
-    return this._saveInFlight;
-  }
+  saveFileAs(): Promise<SaveResult> { return this.startSave(false); }
 
-  private async performSave(establishTarget: boolean): Promise<SaveResult> {
-    try {
-      if (establishTarget && this._hasSavedCurrent) {
-        const snapshot = this.captureSaveSnapshot();
-        const path = this.filePath;
-        const handle = this._browserSaveHandle;
-        if (isTauriRuntime() && path) {
-          await this.writeTo(path, snapshot);
-          if (!this._saveSession.acknowledge(snapshot)) return { status: "cancelled" };
-          this._autoBackup.setTarget(path);
-          this.syncSaveStateUi();
-          this.setStatus(`保存成功：${path}`);
-          return { status: "success", snapshot };
-        }
-        if (!isTauriRuntime() && handle) {
-          await this.writeBrowserHandle(handle, snapshot);
-          if (!this._saveSession.acknowledge(snapshot)) return { status: "cancelled" };
-          this.syncSaveStateUi();
-          this.setStatus(`保存成功：${handle.name}`);
-          return { status: "success", snapshot };
-        }
-      }
-      return await this.chooseSaveDestination(establishTarget);
-    } catch (reason) {
-      const error = reason instanceof Error ? reason.message : String(reason);
-      console.error("save failed", reason);
-      this.setStatus(`${establishTarget ? "保存" : "另存为"}出错：${error}`);
-      if (reason instanceof LocalFileSaveUnavailableError) await showMessageDialog("无法保存到本地", error);
-      return { status: "failed", error };
-    }
+  private async startSave(establishTarget: boolean): Promise<SaveResult> {
+    const kind = establishTarget ? "formal" : "copy";
+    const snapshot = this.captureSaveSnapshot();
+    const active = this._pendingSaves.get(kind);
+    if (active && active.snapshot.key === snapshot.key) return active.task;
+    const name = this.saveDocumentName();
+    const mobile = !isTauriRuntime() && isTouchWorkspace()
+      && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker !== "function";
+    // Start each distinct copy's picker in its own gesture. Formal revisions share the
+    // destination choice, so one failed write cannot consume a later explicit save.
+    const destination = mobile ? null
+      : establishTarget && active ? active.destination : this.selectSaveDestination(establishTarget, name);
+    const preceding = this._writeQueue;
+    const task = this.performSave(establishTarget, snapshot, destination, preceding, name);
+    // Reserve the write slot now, even if the picker is slow. Cancellation of a later
+    // picker may resolve immediately, while earlier writes retain their place in line.
+    this._writeQueue = Promise.allSettled([preceding, task]).then(() => {});
+    this._pendingSaves.set(kind, { snapshot, destination, task });
+    try { return await task; }
+    finally { if (this._pendingSaves.get(kind)?.task === task) this._pendingSaves.delete(kind); }
   }
 
   private saveDocumentName(): string {
@@ -9275,61 +9420,79 @@ export class App {
       : new TextEncoder().encode(snapshot.content.text);
   }
 
-  private async chooseSaveDestination(establishTarget: boolean): Promise<SaveResult> {
-    const opening = this.captureSaveSnapshot();
-    const name = this.saveDocumentName();
-    const fileInfo = editableDocumentFileInfo(this.documentFormat);
-    if (!isTauriRuntime() && isTouchWorkspace()
-      && typeof (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker !== "function") {
-      await this.flushMobileDraft();
-      if (!this._saveSession.isCurrent(opening)) return { status: "cancelled" };
-      const snapshot = this.captureSaveSnapshot();
-      const { handoffMobileFile, mobileHandoffMessage } = await import("./mobile-file");
-      const method = await handoffMobileFile(this.documentBytes(snapshot), name, fileInfo.mime);
-      if (method === "cancelled" || !this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
-      this.setStatus(mobileHandoffMessage(method));
-      return { status: "exported", snapshot, method };
+  private async selectSaveDestination(establishTarget: boolean, name: string): Promise<SaveFileDestination | null> {
+    if (establishTarget && this._hasSavedCurrent) {
+      if (this.filePath && isTauriRuntime()) return { kind: "native", path: this.filePath };
+      if (this._browserSaveHandle) return { kind: "browser", handle: this._browserSaveHandle };
     }
-    const destination = await chooseSaveFile({
+    const fileInfo = editableDocumentFileInfo(this.documentFormat);
+    const picked = chooseSaveFile({
       defaultName: isTauriRuntime() ? this.suggestedDesktopSavePath(name) : name,
       mime: fileInfo.mime,
       description: fileInfo.description,
       id: "score-document",
       startIn: this._browserSaveHandle ?? this._browserOpenHandle ?? undefined,
     });
-    if (!destination || !this._saveSession.isCurrent(opening)) return { status: "cancelled" };
-    const snapshot = this.captureSaveSnapshot();
-    await writeSaveFile(destination, this.documentBytes(snapshot));
-    if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
-    if (establishTarget) {
-      if (destination.kind === "native") {
-        this.filePath = destination.path;
-        this.rememberLastFile(destination.path);
-        this._autoBackup.setTarget(destination.path);
-      } else {
-        this._browserSaveHandle = destination.handle;
+    // A dialog for a retired document must not hold the new document's writes hostage.
+    let cancel!: () => void;
+    const retired = new Promise<null>(resolve => { cancel = () => resolve(null); });
+    this._cancelSavePickers.add(cancel);
+    try { return await Promise.race([picked, retired]); }
+    finally { this._cancelSavePickers.delete(cancel); }
+  }
+
+  private async performSave(establishTarget: boolean, snapshot: SaveSnapshot,
+    selection: Promise<SaveFileDestination | null> | null, preceding: Promise<void>, name: string): Promise<SaveResult> {
+    const action = establishTarget ? "保存" : "另存为";
+    try {
+      if (selection === null) {
+        await preceding;
+        if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+        await this.flushMobileDraft();
+        const { handoffMobileFile, mobileHandoffMessage } = await import("./mobile-file");
+        if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+        const method = await handoffMobileFile(this.documentBytes(snapshot), name, editableDocumentFileInfo(this.documentFormat).mime);
+        if (method === "cancelled" || !this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+        this.setStatus(mobileHandoffMessage(method));
+        return { status: "exported", snapshot, method };
       }
-      this._hasSavedCurrent = true;
-      this._saveSession.acknowledge(snapshot);
-      this.syncSaveStateUi();
+      const destination = await selection;
+      if (!destination) return { status: "cancelled" };
+      await preceding;
+      if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+      await writeSaveFile(destination, this.documentBytes(snapshot));
+      if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+      if (establishTarget) {
+        if (destination.kind === "native") {
+          this.filePath = destination.path;
+          this.rememberLastFile(destination.path);
+          this._autoBackup.setTarget(destination.path);
+        } else {
+          this._browserSaveHandle = destination.handle;
+        }
+        this._hasSavedCurrent = true;
+        this._saveSession.acknowledge(snapshot);
+        this.syncSaveStateUi();
+      }
+      const targetName = destination.kind === "native" ? destination.path : destination.handle.name;
+      this.setStatus(`${action}成功：${targetName}`);
+      return { status: "success", snapshot };
+    } catch (reason) {
+      if (!this._saveSession.isCurrent(snapshot)) return { status: "cancelled" };
+      const error = reason instanceof Error ? reason.message : String(reason);
+      console.error("save failed", reason);
+      this.setStatus(`${action}出错：${error}`);
+      if (reason instanceof LocalFileSaveUnavailableError) await showMessageDialog("无法保存到本地", error);
+      return { status: "failed", error };
     }
-    const targetName = destination.kind === "native" ? destination.path : destination.handle.name;
-    this.setStatus(`${establishTarget ? "保存" : "另存为"}成功：${targetName}`);
-    return { status: "success", snapshot };
-  }
-
-  private async writeTo(path: string, snapshot: SaveSnapshot): Promise<void> {
-    const { writeFile } = await import("@tauri-apps/plugin-fs");
-    await writeFile(path, this.documentBytes(snapshot));
-  }
-
-  private async writeBrowserHandle(handle: BrowserFileHandle, snapshot: SaveSnapshot): Promise<void> {
-    await writeBrowserFile(handle, this.documentBytes(snapshot));
   }
 
   /** Load dropped file content (already decoded). */
   loadText(text: string, path: string | null): void {
-    this.setImportedFileSource(path);
+    this._clearRecognition();
+    this._prepareEditableJpMode();
+    this._disablePhrase();
+    this._lastImportMeta = null;
     if (!path || !isSlashFile(path)) {
       this.documentFormat = "jpw";
       this.slashOptions = null;

@@ -187,8 +187,10 @@ assertRoundTrip("R292 two voices no-op", r292TwoVoice, "keyboard");
       { pitch: 65, number: "4" }, member.duration!);
   }
   const expected = sound(before.score);
-  assert.deepEqual(expected[0]?.find((note) => note.at === "4/3"),
-    { measure: 0, at: "4/3", end: "2", pitch: 65 });
+  // This V1 dotted half occupies three beats; the filled third cell is beat 3.
+  assert.equal(changed.chords[0].notes[0].tuplet?.actualEnd?.toString(), "3");
+  assert.deepEqual(expected[0]?.find((note) => note.at === "2"),
+    { measure: 0, at: "2", end: "3", pitch: 65 });
   const after = read(save(before.score, before.options, true), "keyboard");
   assert.deepEqual(sound(after.score), expected, "R292 filled: V1 rest and V2 sustain");
   assert.deepEqual(timeline(after.score), timeline(before.score), "R292 filled: playback after save");

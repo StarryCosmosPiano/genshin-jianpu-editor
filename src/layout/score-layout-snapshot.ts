@@ -23,7 +23,7 @@ function isLink(owner: unknown, key: string): boolean {
   return (owner instanceof Entry && key === "measure")
     || (owner instanceof Note && (key === "chord" || key === "tieNext" || key === "tiePrev"))
     || (owner instanceof Chord && key === "slurEndChord")
-    || (owner instanceof Tuplet && (key === "first" || key === "last"));
+    || (owner instanceof Tuplet && (key === "first" || key === "last" || key === "part"));
 }
 
 export function buildScoreLayoutSnapshot(score: Score): ScoreLayoutSnapshot {
@@ -87,41 +87,43 @@ export function buildScoreLayoutSnapshot(score: Score): ScoreLayoutSnapshot {
   ): string {
     const seen = new Set<object>();
     const localSeen = new Map<object, number>();
-    const emittedRefs = new WeakSet<object>();
-    const emitRef = (kind: "$ref" | "$localRef", target: string | number): object => {
-      const ref = { [kind]: target };
-      emittedRefs.add(ref);
-      return ref;
-    };
-    return JSON.stringify(root, function (this: unknown, key, value: unknown): unknown {
-      if (this === root && omitted?.has(key)) return undefined;
-      if (this instanceof Chord && key === "beamGroup") return undefined;
+    const localAddress = ownerMeasure === null ? null : modelKeys.get(root);
+    const localPrefix = localAddress && localAddress + "/";
+    // Resolve graph links once and let the native JSON writer handle the
+    // many scalar note fields without calling a replacer for every digit.
+    function project(value: unknown, owner?: object, key = ""): unknown {
       if (value === null || typeof value !== "object") return value;
       if (value instanceof Fraction || value instanceof Key || value instanceof Time) return value;
-      if (emittedRefs.has(value)) return value;
-
       const address = modelKeys.get(value);
       if (address) {
-        const targetMeasure = measureAtAddress(address);
-        if (targetMeasure && targetMeasure !== ownerMeasure) {
-          dependencies?.add(targetMeasure);
-          return emitRef("$ref", address);
+        if (address !== localAddress && !(localPrefix && address.startsWith(localPrefix))) {
+          const targetMeasure = measureAtAddress(address);
+          if (targetMeasure && targetMeasure !== ownerMeasure) {
+            dependencies?.add(targetMeasure);
+            return { $ref: address };
+          }
         }
-        if (isLink(this, key) || seen.has(value)) return emitRef("$ref", address);
+        if (isLink(owner, key) || seen.has(value)) return { $ref: address };
         seen.add(value);
-        return value;
+      } else {
+        // Detached tie/slur endpoints can still have circular back links.
+        const localId = localSeen.get(value);
+        if (localId !== undefined) return { $localRef: localId };
+        localSeen.set(value, localSeen.size);
       }
-
-      // Older edits and imports may retain a tie/slur endpoint that is no
-      // longer in any Measure.entries. Preserve its full first occurrence and
-      // use a local address when its Note <-> Chord back links revisit it.
-      const localId = localSeen.get(value);
-      if (localId !== undefined) return emitRef("$localRef", localId);
-      localSeen.set(value, localSeen.size);
-      if (value instanceof Set) return [...value].sort();
-      if (value instanceof Map) return [...value.entries()];
-      return value;
-    });
+      if (Array.isArray(value)) return value.map(item => project(item));
+      if (value instanceof Set) return [...value].sort().map(item => project(item));
+      if (value instanceof Map) return [...value].map(([k, v]) => [project(k), project(v)]);
+      const fields = { ...value } as Record<string, unknown>;
+      if (value instanceof Chord) delete fields.beamGroup;
+      if (value === root && omitted) for (const field of omitted) delete fields[field];
+      for (const field of Object.keys(fields)) {
+        const item = fields[field];
+        if (item !== null && typeof item === "object") fields[field] = project(item, value, field);
+      }
+      return fields;
+    }
+    return JSON.stringify(project(root));
   }
 
   const globalKey = serialize(score, null, undefined, omittedScoreFields)
@@ -152,12 +154,12 @@ export function buildScoreLayoutSnapshot(score: Score): ScoreLayoutSnapshot {
       const [targetPart, targetMeasure] = target.split("/").map(Number);
       return [target, baseKeys[targetPart]?.[targetMeasure] ?? "missing"];
     });
-    return JSON.stringify([
-      partIndex, measureIndex, partSignatures[partIndex],
-      baseKeys[partIndex][measureIndex],
-      textMarksByMeasure.get(measureIndex) ?? [],
-      arpeggiosByMeasure.get(measureIndex) ?? [], related,
-    ]);
+    // JSON escapes control characters. A raw NUL therefore separates these
+    // exact component strings without quoting the entire measure a second time.
+    return [partIndex, measureIndex, partSignatures[partIndex], baseKeys[partIndex][measureIndex],
+      JSON.stringify(textMarksByMeasure.get(measureIndex) ?? []),
+      JSON.stringify(arpeggiosByMeasure.get(measureIndex) ?? []),
+      ...related.flat()].join("\0");
   }));
 
   return { globalKey, measureKeys, modelKeys, models };

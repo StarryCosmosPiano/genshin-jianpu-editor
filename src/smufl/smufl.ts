@@ -187,6 +187,8 @@ const codeToName: Record<string, string> = {
 };
 
 export function glyphCodeName(c: string): string | undefined {
+  const digit = c.charCodeAt(0) - GlyphCodes.tuplet0.charCodeAt(0);
+  if (digit >= 0 && digit <= 9) return `tuplet${digit}`;
   return codeToName[c];
 }
 

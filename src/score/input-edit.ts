@@ -1,5 +1,5 @@
 import { Fraction } from "../common/fraction";
-import { BarStyle, Chord, Key, LineBreak, Measure, Note, Part, Score, Time, Tuplet } from "./score";
+import { BarStyle, Chord, Key, LineBreak, Measure, Note, Part, Score, Time, Tuplet, INPUT_TUPLET_COUNTS, standardTupletDenominator, type InputTupletCount } from "./score";
 import { chordArpeggioPitchGroups, setChordArpeggioPitchGroups } from "./arpeggio";
 import {
   normalizeScoreRestSpelling,
@@ -130,17 +130,6 @@ function writtenDuration(chord: Chord): Fraction {
   return result;
 }
 
-/** Return the undotted base represented by a printed value.  Tuplet creation
- * uses the selected attack's binary container, so an attached augmentation
- * dot must be removed before the 3:2 span is computed. */
-function undottedWrittenDuration(chord: Chord): Fraction {
-  if ((chord.dot || 0) <= 0) return writtenDuration(chord);
-  return new Fraction(
-    Math.max(1, chord.beats || 1),
-    1 << Math.max(0, chord.beams),
-  );
-}
-
 /** Keep the printed value binary/dotted while storing its real 3:2 time. */
 function setTripletWrittenDuration(
   chord: Chord,
@@ -151,9 +140,10 @@ function setTripletWrittenDuration(
   chord.duration = actualDuration;
   chord.beamGroup = null;
   chord.beats = exact?.beats ?? 1;
-  chord.beams = exact?.beams ?? Math.max(0, Math.min(6,
-    Math.round(Math.log2(1 / Math.max(1 / 64, nominalDuration.toFloat())))));
-  chord.dot = exact?.dot ?? 0;
+  const dotted = nominalDuration.numerator === 3 && (nominalDuration.denominator & (nominalDuration.denominator - 1)) === 0;
+  const base = dotted ? nominalDuration.timesInt(2).divInt(3) : nominalDuration;
+  chord.beams = exact?.beams ?? Math.max(0, Math.round(Math.log2(1 / base.toFloat())));
+  chord.dot = exact?.dot ?? (dotted ? 1 : 0);
 }
 
 /** Convert one ordinary written value to its real duration inside a Tuplet. */
@@ -195,14 +185,15 @@ function inputTupletDomain(tuplet: Tuplet): InputTupletDomain | null {
   if (members.length === 0) return null;
   const start = tuplet.actualStart ?? members[0].position;
   const last = members[members.length - 1];
-  const occupiedEnd = last.position.plus(last.duration ?? ZERO);
+  const occupiedEnd = last.measure.position.minus(tuplet.first.chord.measure.position)
+    .plus(last.position).plus(last.duration ?? ZERO);
   let writtenUnit = tuplet.writtenUnit;
 
   // Imported JPW has no separate tuplet metadata. If its bracket closes
   // after two equal written members, Tuplet.refreshTiming() can only see 2/3
   // of the intended window and derives a value one step too short. The two
   // printed values themselves unambiguously identify the missing third cell.
-  if (members.length === 2) {
+  if (tuplet.ratioNumerator === 3 && members.length === 2 && members[0].measure === last.measure) {
     const firstWritten = writtenDuration(members[0]);
     const secondWritten = writtenDuration(members[1]);
     if (firstWritten.equals(secondWritten)
@@ -236,9 +227,8 @@ export function inputTupletAtCursor(
   }
   return [...tuplets].find((tuplet) => {
     const domain = inputTupletDomain(tuplet);
-    return domain !== null
-      && cursor.offset.compareTo(domain.start) >= 0
-      && cursor.offset.compareTo(domain.end) < 0;
+    const offset = measure.position.minus(tuplet.first.chord.measure.position).plus(cursor.offset);
+    return domain !== null && offset.compareTo(domain.start) >= 0 && offset.compareTo(domain.end) < 0;
   }) ?? null;
 }
 
@@ -671,7 +661,7 @@ function deleteInputTieChain(score: Score, selectedNote: Note): Chord | null {
   // Merge the released continuation span with an adjacent trailing rest only
   // inside its current beat.  This is what turns dotted-eighth silence plus
   // the existing final sixteenth into one quarter rest.
-  normalizeScoreRestSpelling(score);
+  normalizeScoreRestSpelling(score, affectedMeasures);
   const rest = chordCovering(selectedMeasure, selectedPosition);
   return rest?.rest ? rest : null;
 }
@@ -753,6 +743,8 @@ export function inputRestAtCursor(
     chord.add(restNote);
     chord.rest = true;
     chord.transparentContinuation = false;
+    if (restNote.tupletBegin) restNote.tuplet!.first = restNote;
+    if (restNote.tupletEnd) restNote.tuplet!.last = restNote;
     sortEntries(measure);
     clearInputTimingOverlay(score);
     return { changed: true, measure, rest: chord, createdMeasure: ensured.created };
@@ -824,7 +816,7 @@ export function inputRestAtCursor(
     // Join newly released fragments to adjacent rests only when they remain
     // inside the same beat. This gives two sixteenth rests one eighth-rest
     // spelling without ever joining silence across a beat boundary.
-    normalizeScoreRestSpelling(score);
+    normalizeScoreRestSpelling(score, new Set([measure]));
     rest = chordCovering(measure, offset);
     if (!rest?.rest) rest = null;
   }
@@ -874,6 +866,8 @@ export function inputNoteAtCursor(
     chord.notes = [];
     chord.add(note);
     chord.rest = false;
+    if (note.tupletBegin) note.tuplet!.first = note;
+    if (note.tupletEnd) note.tuplet!.last = note;
     sortEntries(measure);
     clearInputTimingOverlay(score);
     return {
@@ -1155,7 +1149,7 @@ export function replaceInputChordAtCursor(score: Score, cursor: NotationCursor,
   }
   score.crossPartArpeggios = score.crossPartArpeggios.filter(mark => !editedMarks.has(mark) || mark.pitches.length >= 2);
   clearInputTimingOverlay(score);
-  normalizeScoreRestSpelling(score);
+  normalizeScoreRestSpelling(score, new Set([chord.measure]));
   return { changed: true, measure: chord.measure, chord, note: first, createdMeasure: false, splitRests: 0 };
 }
 
@@ -1499,8 +1493,8 @@ export function moveInputNoteToPart(
   return { changed: true, sourceChord, targetChord, note: moved };
 }
 
-function fillRests(measure: Measure, preservedRests: ReadonlySet<Chord> = new Set()): void {
-  const length = measureLength(measure);
+function fillRests(measure: Measure, preservedRests: ReadonlySet<Chord> = new Set(),
+  length = measureLength(measure)): void {
   measure.entries = measure.entries.filter((entry) =>
     !(entry instanceof Chord && entry.rest
       && !preservedRests.has(entry)
@@ -1522,6 +1516,34 @@ function fillRests(measure: Measure, preservedRests: ReadonlySet<Chord> = new Se
     addBeatGroupedRests(measure, cursor, length.minus(cursor));
   }
   sortEntries(measure);
+}
+
+/** A tuplet edits an existing written measure. Pickups and a short final bar
+ * have their own shared end, even if this particular voice ends earlier. */
+function tupletMeasureLength(score: Score, measure: Measure): Fraction {
+  const nominal = measureLength(measure);
+  const index = measure.index;
+  const next = score.parts.find(part => part.measures[index + 1])?.measures[index + 1];
+  if (next) {
+    const span = next.position.minus(measure.position);
+    return span.compareTo(ZERO) > 0 && span.compareTo(nominal) < 0 ? span : nominal;
+  }
+  const occupied = score.parts.reduce((longest, part) => {
+    const span = part.measures[index]?.duration ?? ZERO;
+    return span.compareTo(longest) > 0 ? span : longest;
+  }, ZERO);
+  return occupied.compareTo(ZERO) > 0 && occupied.compareTo(nominal) < 0 ? occupied : nominal;
+}
+
+/** Only gaps generated by the edit need new rests. Keep the user's existing
+ * rest spellings elsewhere in this hand, including dotted and beamed rests. */
+function fillTupletMeasureGaps(measure: Measure, length: Fraction): void {
+  const chords = measure.entries.filter((entry): entry is Chord => entry instanceof Chord);
+  const sounding = chords.filter(chord => !chord.rest);
+  const existing = chords.filter(rest => rest.rest && !sounding.some(chord =>
+    chord.position.compareTo(rest.position.plus(rest.duration ?? ZERO)) < 0
+    && rest.position.compareTo(chord.position.plus(chord.duration ?? ZERO)) < 0));
+  fillRests(measure, new Set(existing), length);
 }
 
 function extendAcrossGaps(measure: Measure): void {
@@ -1623,7 +1645,9 @@ export function completeInputMeasure(
   showExplicitRests: boolean,
 ): Measure {
   const measure = ensureInputMeasure(score, cursor.partIndex, cursor.measureIndex).measure;
-  if (showExplicitRests) fillRests(measure);
+  if (measure.entries.some(entry => entry instanceof Chord && entry.notes.some(note => note.tuplet))) {
+    fillTupletMeasureGaps(measure, tupletMeasureLength(score, measure));
+  } else if (showExplicitRests) fillRests(measure);
   else extendAcrossGaps(measure);
   return measure;
 }
@@ -1962,12 +1986,12 @@ export function moveInputTieChainByNotationDomain(
   }
   for (const tuplet of affectedTuplets) refreshInputTupletMarkers(tuplet);
   for (const measure of affectedMeasures) fillRests(measure);
-  normalizeScoreRestSpelling(score);
+  normalizeScoreRestSpelling(score, affectedMeasures);
   score.noteTimingEdits = [];
   return { handled: true, changed: true, note: root, delta };
 }
 
-/** Split exactly the note value at the cursor into a 3:2 container.
+/** Split exactly the note value at the cursor into an equal-member tuplet.
  *
  * The current note supplies the complete real span.  It becomes the first
  * member and two explicit rests become the remaining members; following
@@ -1979,16 +2003,17 @@ export function moveInputTieChainByNotationDomain(
  * `sourceCellDuration` remains as a compatibility/fallback argument for
  * callers that know the selected binary cell separately.  It no longer makes
  * the operation consume a second source cell. */
-export function createInputTriplet(
+export function createInputTuplet(
   score: Score,
   cursor: Pick<NotationCursor, "partIndex" | "measureIndex" | "offset">,
   nominalDuration: Fraction,
+  count: InputTupletCount,
   sourceCellDuration: Fraction = nominalDuration,
 ): InputTripletResult {
   const measure = score.parts[cursor.partIndex]?.measures[cursor.measureIndex];
   const written = WRITTEN_DURATIONS.find((item) => item.value.equals(nominalDuration));
   const sourceWritten = WRITTEN_DURATIONS.find((item) => item.value.equals(sourceCellDuration));
-  if (!measure || !written || !sourceWritten
+  if (!measure || !INPUT_TUPLET_COUNTS.includes(count) || !written || !sourceWritten
     || nominalDuration.compareTo(ZERO) <= 0
     || sourceCellDuration.compareTo(nominalDuration) < 0) {
     return { changed: false, chords: [], reason: "invalid-duration" };
@@ -1997,23 +2022,27 @@ export function createInputTriplet(
   const currentAtCursor = measure.entries
     .filter((entry): entry is Chord => entry instanceof Chord)
     .find((chord) => chord.position.equals(start)) ?? null;
-  const currentWrittenDuration = currentAtCursor && !currentAtCursor.rest
-    ? undottedWrittenDuration(currentAtCursor)
-    : null;
-  const sourceDuration = currentWrittenDuration?.compareTo(ZERO) === 1
-    ? currentWrittenDuration
+  const selectedSpan = currentAtCursor && !currentAtCursor.rest
+    ? currentAtCursor.duration ?? writtenDuration(currentAtCursor) : null;
+  const sourceDuration = selectedSpan?.compareTo(ZERO) === 1
+    ? selectedSpan
     : sourceCellDuration;
   const groupSpan = sourceDuration;
   const end = start.plus(groupSpan);
+  const measureEnd = tupletMeasureLength(score, measure);
   if (start.compareTo(ZERO) < 0 || groupSpan.compareTo(ZERO) <= 0
-    || end.compareTo(measureLength(measure)) > 0) {
+    || end.compareTo(measureEnd) > 0) {
     return { changed: false, chords: [], reason: "cross-measure" };
   }
-  const memberDuration = groupSpan.divInt(3);
+  const normal = standardTupletDenominator(count);
+  const writtenUnit = sourceDuration.divInt(normal);
+  const memberDuration = groupSpan.divInt(count);
   const entries = measure.entries
     .filter((entry): entry is Chord => entry instanceof Chord)
     .sort((left, right) => left.position.compareTo(right.position));
-  if (currentAtCursor?.notes.some((note) => note.tuplet !== null)) {
+  if (entries.some(chord => chord.notes.some(note => note.tuplet !== null)
+    && chord.position.compareTo(end) < 0
+    && chord.position.plus(chord.duration ?? ZERO).compareTo(start) > 0)) {
     return { changed: false, chords: [], reason: "overlapping-tuplet" };
   }
   const conflictingAttack = entries.some((chord) => {
@@ -2024,7 +2053,7 @@ export function createInputTriplet(
   if (conflictingAttack) {
     return { changed: false, chords: [], reason: "finer-rhythm" };
   }
-  const releasedTailMeasures = new Set<Measure>();
+  const releasedTailMeasures = new Map<Measure, Fraction>();
   const tripletChords: Chord[] = [];
   if (currentAtCursor && !currentAtCursor.rest) {
     // The old two-cell transformation generated a tied tail at `end`, which
@@ -2041,14 +2070,23 @@ export function createInputTriplet(
         generatedTail.push(next);
         next = next.tieNext;
       }
+      const incoming = note.tiePrev;
       detachInputTie(note);
+      if (incoming && incoming.absoluteTick.plus(incoming.chord.duration ?? ZERO).equals(note.absoluteTick)) {
+        incoming.tieNext = note;
+        incoming.tieStart = true;
+        note.tiePrev = incoming;
+        note.tieEnd = true;
+      }
       for (const tail of generatedTail) {
         const tailChord = tail.chord;
         detachInputTie(tail);
         tailChord.notes = tailChord.notes.filter((candidate) => candidate !== tail);
         if (tailChord.notes.every((candidate) => candidate.rest)) {
+          if (!releasedTailMeasures.has(tailChord.measure)) {
+            releasedTailMeasures.set(tailChord.measure, tupletMeasureLength(score, tailChord.measure));
+          }
           removeEntry(tailChord.measure, tailChord);
-          releasedTailMeasures.add(tailChord.measure);
         } else {
           tailChord.rest = false;
         }
@@ -2056,8 +2094,8 @@ export function createInputTriplet(
     }
     currentAtCursor.generatedTimingContinuation = false;
     currentAtCursor.persistGeneratedContinuation = false;
-    currentAtCursor.transparentContinuation = false;
-    setTripletWrittenDuration(currentAtCursor, sourceDuration.divInt(2), memberDuration);
+    currentAtCursor.transparentContinuation = currentAtCursor.notes.every(note => note.tiePrev !== null);
+    setTripletWrittenDuration(currentAtCursor, writtenUnit, memberDuration);
     tripletChords.push(currentAtCursor);
   }
 
@@ -2068,27 +2106,25 @@ export function createInputTriplet(
     const entryEnd = entry.position.plus(entry.duration ?? ZERO);
     return entryEnd.compareTo(start) <= 0 || entry.position.compareTo(end) >= 0;
   });
-  const tupleRests = new Set<Chord>();
-  for (let index = 0; index < 3; index++) {
+  for (let index = 0; index < count; index++) {
     const position = start.plus(memberDuration.timesInt(index));
     const covered = tripletChords.some((chord) =>
       chord.position.compareTo(position) <= 0
       && chord.position.plus(chord.duration ?? ZERO).compareTo(position) > 0);
     if (covered) continue;
     const rest = addRest(measure, position, memberDuration);
-    setTripletWrittenDuration(rest, sourceDuration.divInt(2), memberDuration);
-    tupleRests.add(rest);
+    setTripletWrittenDuration(rest, writtenUnit, memberDuration);
     tripletChords.push(rest);
   }
   tripletChords.sort((left, right) => left.position.compareTo(right.position));
   const first = tripletChords[0]?.notes[0];
   const last = tripletChords[tripletChords.length - 1]?.notes[0];
   if (!first || !last) return { changed: false, chords: [] };
-  const tuplet = new Tuplet(first, last);
+  const tuplet = new Tuplet(first, last, count, normal);
   tuplet.partIndex = cursor.partIndex;
   tuplet.voiceIndex = score.parts[cursor.partIndex]?.voiceIndex ?? cursor.partIndex + 1;
   tuplet.scope = "voice";
-  tuplet.writtenUnit = sourceDuration.divInt(2);
+  tuplet.writtenUnit = writtenUnit;
   tuplet.binaryRestoreUnit = sourceDuration;
   tuplet.actualStart = start;
   tuplet.actualEnd = end;
@@ -2104,12 +2140,19 @@ export function createInputTriplet(
     }
   });
   tuplet.refreshTiming();
-  fillRests(measure, tupleRests);
-  for (const released of releasedTailMeasures) {
-    if (released !== measure) fillRests(released);
+  fillTupletMeasureGaps(measure, measureEnd);
+  for (const [released, end] of releasedTailMeasures) {
+    if (released !== measure) fillTupletMeasureGaps(released, end);
   }
   score.noteTimingEdits = [];
   return { changed: true, chords: tripletChords };
+}
+
+/** Backwards-compatible triplet command, including the separate binary grid argument. */
+export function createInputTriplet(score: Score,
+  cursor: Pick<NotationCursor, "partIndex" | "measureIndex" | "offset">,
+  nominalDuration: Fraction, sourceCellDuration: Fraction = nominalDuration): InputTripletResult {
+  return createInputTuplet(score, cursor, nominalDuration, 3, sourceCellDuration);
 }
 
 /** Remove one explicit tuplet and expand its printed values into the
@@ -2134,7 +2177,7 @@ export function removeInputTriplet(score: Score, tuplet: Tuplet): RemoveInputTri
   const nextAttack = measure.entries
     .filter((entry): entry is Chord => entry instanceof Chord
       && !memberSet.has(entry)
-      && !entry.rest
+      && (!entry.rest || entry.notes.some(note => note.tuplet))
       && (targetPartIndex === null || targetPartIndex === undefined
         || score.parts[targetPartIndex]?.measures.includes(entry.measure))
       && entry.position.compareTo(groupEnd) >= 0)
@@ -2142,7 +2185,7 @@ export function removeInputTriplet(score: Score, tuplet: Tuplet): RemoveInputTri
   const availableEnd = nextAttack?.position ?? measureLength(measure);
   measure.entries = measure.entries.filter((entry) => {
     if (entry instanceof Chord && memberSet.has(entry)) return false;
-    if (!(entry instanceof Chord) || !entry.rest) return true;
+    if (!(entry instanceof Chord) || !entry.rest || entry.notes.some(note => note.tuplet)) return true;
     const restEnd = entry.position.plus(entry.duration ?? ZERO);
     return restEnd.compareTo(start) <= 0 || entry.position.compareTo(availableEnd) >= 0;
   });
@@ -2233,8 +2276,9 @@ export function inputTripletCursorDelta(
     if (!first || !last) continue;
     const tuplet = first.notes.find((note) => note.tuplet)?.tuplet ?? null;
     const domain = tuplet ? inputTupletDomain(tuplet) : null;
-    const start = domain?.start ?? first.position;
-    const end = domain?.end ?? last.position.plus(last.duration ?? ZERO);
+    const origin = tuplet?.first.chord.measure.position.minus(measure.position) ?? ZERO;
+    const start = domain ? origin.plus(domain.start) : first.position;
+    const end = domain ? origin.plus(domain.end) : last.position.plus(last.duration ?? ZERO);
     const within = direction > 0
       ? cursor.offset.compareTo(start) >= 0 && cursor.offset.compareTo(end) < 0
       : cursor.offset.compareTo(start) > 0 && cursor.offset.compareTo(end) <= 0;
@@ -2243,7 +2287,8 @@ export function inputTripletCursorDelta(
     // A compact JPW group may intentionally close after two equal members;
     // expose the inferred third anchor so left/right navigation can enter
     // the vacant cell that inputNoteAtCursor already knows how to fill.
-    if (domain && tuplet && members.length === 2) {
+    if (domain && tuplet?.ratioNumerator === 3 && members.length === 2
+      && tuplet.first.chord.measure === tuplet.last.chord.measure) {
       const third = domain.start.plus(domain.actualUnit.timesInt(2));
       if (!positions.some((position) => position.equals(third))) positions.push(third);
       positions.sort((left, right) => left.compareTo(right));

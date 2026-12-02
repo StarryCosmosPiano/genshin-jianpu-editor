@@ -1,5 +1,7 @@
+import { tupletScale, type SlashTupletRatio } from "./tuplet-ratio";
+
 /**
- * Beat-local projection for a voice-scoped Tuplet that crosses slash-group
+ * Beat-local projection for an annotated Tuplet that crosses slash-group
  * boundaries.  This module deliberately has no dependency on slashscore's
  * parser types: the caller can map the returned records onto TimedEvent.
  *
@@ -22,9 +24,10 @@ export interface BeatSlicedOrdinaryTiming {
   offset: number;
   duration: number;
   rest: boolean;
+  continuation?: boolean;
 }
 
-export interface BeatSlicedTupletAnnotation {
+export interface BeatSlicedTupletAnnotation extends SlashTupletRatio {
   part: number;
   voice: number;
   measure: number;
@@ -32,6 +35,8 @@ export interface BeatSlicedTupletAnnotation {
   end: number;
   members: number[];
   memberRests?: boolean[];
+  memberContinuations?: boolean[];
+  origin?: { measure: number; offset: number; member: number };
   /** Ordinary events sharing the visible bracket, in actual-score time. */
   ordinary?: BeatSlicedOrdinaryTiming[];
 }
@@ -74,7 +79,7 @@ function memberIntervals(annotation: BeatSlicedTupletAnnotation): Array<{
   let cursor = annotation.offset;
   return annotation.members.map((written, index) => {
     const start = cursor;
-    const end = Math.min(annotation.end, start + written * 2 / 3);
+    const end = Math.min(annotation.end, start + written * tupletScale(annotation));
     cursor = end;
     return { start, end, index };
   });
@@ -131,7 +136,7 @@ export function sliceBeatTupletEvents(input: BeatSlicedTupletInput): BeatSlicedT
       requests.push({ annotation, voice: annotation.part, offset: member.start, end: member.end, memberIndex: member.index });
     }
     for (const ordinary of annotation.ordinary ?? []) {
-      if (ordinary.part < 0
+      if (ordinary.continuation || ordinary.part < 0
         || ordinary.offset < sliceStart - epsilon
         || ordinary.offset >= sliceEnd - epsilon) continue;
       requests.push({ annotation, voice: ordinary.part, offset: ordinary.offset, end: ordinary.offset + ordinary.duration, ordinary });
@@ -150,13 +155,23 @@ export function sliceBeatTupletEvents(input: BeatSlicedTupletInput): BeatSlicedT
     consumedRequests.add(requestKey);
     const list = atomsByVoice.get(request.voice) ?? [];
     const index = atomIndexes.get(request.voice) ?? 0;
-    const atom = list[index];
+    const silent = request.ordinary?.rest
+      || request.memberIndex !== undefined && (request.annotation.memberRests?.[request.memberIndex]
+        || request.annotation.memberContinuations?.[request.memberIndex]);
+    // A rest or tied member can be represented only by elapsed markers. It
+    // must not consume the next real attack's atom; explicit zeroes do consume
+    // their own rest atom. Continuation pitches are restored after all slices.
+    const candidate = list[index];
+    const atom = silent && candidate?.pitches.some((_pitch, pitchIndex) =>
+      (candidate.pitchVoices?.[pitchIndex] ?? request.voice) === request.voice)
+      ? undefined : candidate;
     atomIndexes.set(request.voice, index + (atom ? 1 : 0));
     const pitches = atom
       ? atom.pitches.filter((_pitch, pitchIndex) => (atom.pitchVoices?.[pitchIndex] ?? request.voice) === request.voice)
       : [];
     const isRest = pitches.length === 0;
-    const group = `${input.measureIndex}:beat-slices:v${request.annotation.part}:${request.annotation.offset}`;
+    const origin = request.annotation.origin;
+    const group = `${origin?.measure ?? input.measureIndex}:beat-slices:v${request.annotation.part}:${origin?.offset ?? request.annotation.offset}`;
     add({
       sourceAtom: atom,
       start: input.absoluteStart + request.offset - input.groupOffset,
@@ -165,8 +180,10 @@ export function sliceBeatTupletEvents(input: BeatSlicedTupletInput): BeatSlicedT
       voiceIndex: request.voice,
       rest: isRest,
       ...(request.memberIndex !== undefined ? {
+        ratioNumerator: request.annotation.ratioNumerator,
+        ratioDenominator: request.annotation.ratioDenominator,
         tripletGroup: group,
-        tripletIndex: request.memberIndex,
+        tripletIndex: request.memberIndex + (origin?.member ?? 0),
         tripletEnd: input.absoluteStart + request.end - input.groupOffset,
         tripletCrossBeat: true,
       } : {}),

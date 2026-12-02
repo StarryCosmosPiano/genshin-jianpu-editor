@@ -134,7 +134,9 @@ try {
     { x: header.x - 70, y: header.y + header.height / 2 + 55 },
   );
   const dragged = await geometry();
-  assert(dragged.left < opened.left - 100 && dragged.top > opened.top + 30,
+  const maxTop = await page.evaluate(height => Math.min(innerHeight, document.getElementById("statusbar").getBoundingClientRect().top,
+    document.getElementById("body").getBoundingClientRect().bottom) - height - 14, opened.height);
+  assert(dragged.left < opened.left - 100 && dragged.top > opened.top && near(dragged.top, Math.min(opened.top + 55, maxTop), 2),
     `header drag did not move floating inspector: ${JSON.stringify({ opened, dragged })}`);
   assertInsideViewport(dragged, "dragged layout inspector");
   assert.deepEqual(await modelSnapshot(), initialModel, "dragging inspector changed source, model, or score");

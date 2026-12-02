@@ -145,7 +145,7 @@ try {
     state = await metric();
     check(`${name}: viewport does not overflow`, !state.overflow);
     check(`${name}: score remains tall`, state.score.height > 250);
-    check(`${name}: original toolbar row height`, state.toolbar.height <= (width <= 760 ? 103 : width <= 1350 ? 86 : 49));
+    check(`${name}: editing toolbar fits its wrapped rows`, state.toolbar.height <= (width <= 1180 ? 103 : 55));
     check(`${name}: main toolbar controls fit`, await page.evaluate(() => ["btn-select-mode", "btn-input-mode", "btn-undo", "btn-redo", "btn-play", "btn-score-settings", "btn-layout-style"].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })));
     await screenshot(`${name}-jianpu`);
     await page.locator("#btn-layout-style").click();

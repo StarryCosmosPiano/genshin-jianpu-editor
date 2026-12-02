@@ -1,0 +1,45 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm.
+
+> qq-score-editor@1.0.0 check:video
+> npm run build && node --test video-audio.test.mjs video-regression.test.mjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm.
+
+> qq-score-editor@1.0.0 build
+> node build.mjs
+
+✔ velocity substitution preserves tempo, running status, note-offs and every other byte (2.012398ms)
+✔ damaged MIDI and invalid velocities fail before invoking any renderer (0.800068ms)
+✔ subprocess capture and missing dependency diagnostics (68.75231ms)
+✔ a pre-cancelled subprocess never starts (0.542649ms)
+✔ cancellation kills a descendant that ignores SIGTERM (1328.287041ms)
+✔ invalid duration and timeout budgets fail before file or dependency access (4.604993ms)
+✔ default and maximum budget are 60 minutes; explicit budgets above 20 minutes are accepted (1.383099ms)
+✔ invalid budgets and every value above the 60-minute cap are rejected (0.554066ms)
+✔ remaining budget is independent of wall-clock adjustments (0.66162ms)
+✔ synchronous work cannot bypass an expired budget before the timer callback runs (15.643881ms)
+✔ a parent signal that is already cancelled prevents a real subprocess from starting (0.665214ms)
+✔ a short timeout terminates a real process that ignores SIGTERM (1396.349951ms)
+✔ parent-signal cancellation terminates a real process that ignores SIGTERM (1199.102258ms)
+✔ output-limit failure force-kills an uncooperative process without waiting for the full render budget (1198.238581ms)
+✔ cancellation stops the full process tree even after its leader has exited (1273.486202ms)
+✔ all 21 lyre pitches map to the intended keyboard rows and unsupported pitches are rejected (1.386454ms)
+✔ a note shorter than one frame is represented and does not leak into the next frame (0.439564ms)
+✔ exact frame boundaries use half-open note intervals (0.153331ms)
+✔ repeated attacks survive both a sustained equal pitch and a later separated restrike (0.22562ms)
+✔ sub-frame repeated onsets are counted without modifying the underlying audio timeline (0.295676ms)
+✔ simultaneous parts sharing a key preserve both part identities (0.293473ms)
+✔ the full release tail and final frame contain no stuck keys (0.132039ms)
+✔ invalid frame clocks, parts and allocation sizes fail before rendering (0.373314ms)
+✔ the exact two-million frame-note work boundary is accepted and one note above it is rejected (146.795081ms)
+✔ master event-cache tampering, stale score edits and clock tampering are rejected (25.555231ms)
+✔ unsupported accidentals and out-of-range score pitches are rejected before audio synthesis (2.320675ms)
+✔ the complete 111 master preserves all 2160 events and every visual onset (95.877967ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5502.034286

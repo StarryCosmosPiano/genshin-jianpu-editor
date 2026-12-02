@@ -1,0 +1,225 @@
+/* ==========================================================================
+   设计变量
+   配色采用紫色 #67508c 与金色 #efbb52：紫色表示状态、选中与焦点，
+   金色只给“出声”和“确认”（播放、应用、确定）。界面字体为 SDK_SC_Web。
+   ========================================================================== */
+
+/* SDK_SC_Web：已安装时直接用本机字体，否则读取 src/assets/fonts/SDK_SC_Web.woff2。
+   这款字体只有一个字重；声明 100–900 的字重范围可避免浏览器给它加“假粗体”。 */
+@font-face {
+  font-family: "SDK_SC_Web";
+  src: local("SDK_SC_Web Heavy"), local("SDK_SC_Web-Heavy"), local("SDK_SC_Web");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+html:root {
+  color-scheme: light;
+
+  /* 底色：谱纸放在淡紫灰的桌面上，纸张始终是画面里最亮的东西 */
+  --o-desk: #efeaf3;
+  --o-desk-deep: #e5dfeb;
+  --o-surface: #fffbff;
+  --o-surface-2: #f8f3fb;
+  --o-surface-3: #efe8f4;
+  --o-glass: rgb(255 251 255 / 0.88);
+  --o-paper: #ffffff;
+
+  /* 文字与线 */
+  --o-ink: #1d1b20;
+  --o-ink-2: #3a3540;
+  --o-muted: #5f5868;
+  --o-faint: #8c8495;
+  --o-line: #e8e0ee;
+  --o-line-2: #d8cde3;
+  --o-hover: #f3ecfb;
+
+  /* 紫：状态、模式、选中、焦点 */
+  --o-purple: #67508c;
+  --o-purple-hover: #5a4580;
+  --o-purple-line: #67508c;
+  --o-purple-ink: #604887;
+  --o-purple-soft: #ebddff;
+  --o-purple-wash: #f6effe;
+  --o-on-purple: #ffffff;
+
+  /* 金：出声与确认 */
+  --o-gold: #efbb52;
+  --o-gold-hover: #f7cd74;
+  --o-gold-ink: #30230c;
+  --o-gold-text: #7d560e;
+  --o-gold-soft: #fdebc6;
+  --o-gold-string: #d9a032;
+  --o-playing-bg: #3b2a57;
+  --o-playing-fg: #f7cd74;
+
+  /* 谱面选中沿用原版的浅紫与深紫描边 */
+  --o-select: #a98dd4;
+  --o-select-outline: #67508c;
+
+  --o-danger: #b3261e;
+  --o-danger-soft: #f9dedc;
+
+  /* 形状 */
+  --o-r-xs: 6px;
+  --o-r-sm: 8px;
+  --o-r-md: 10px;
+  --o-r-lg: 14px;
+  --o-r-xl: 18px;
+  --o-ctl: 34px;
+
+  /* 阴影带一点紫调 */
+  --o-shadow-1: 0 1px 2px rgb(46 27 62 / 0.07), 0 1px 1px rgb(46 27 62 / 0.04);
+  --o-shadow-2: 0 8px 20px -6px rgb(46 27 62 / 0.18), 0 2px 5px rgb(46 27 62 / 0.06);
+  --o-shadow-3: 0 28px 70px -16px rgb(38 20 58 / 0.34), 0 10px 24px -10px rgb(38 20 58 / 0.18);
+  --o-paper-shadow: 0 1px 1px rgb(46 27 62 / 0.05), 0 2px 6px rgb(46 27 62 / 0.05), 0 18px 40px -16px rgb(46 27 62 / 0.3);
+  --o-focus-ring: 0 0 0 3px rgb(103 80 140 / 0.26);
+  --o-scrim: rgb(29 17 43 / 0.36);
+
+  /* 字体 */
+  --o-font-ui: "SDK_SC_Web", "EditorBundledSDK", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "HarmonyOS Sans SC",
+    "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
+  --o-font-mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", Consolas, "Noto Sans Mono CJK SC", ui-monospace, monospace;
+  --o-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  font-family: var(--o-font-ui);
+  font-feature-settings: "kern";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --o-desk: #0f0e13;
+  --o-desk-deep: #0b0a0f;
+  --o-surface: #18171d;
+  --o-surface-2: #1f1d25;
+  --o-surface-3: #27242f;
+  --o-glass: rgb(24 23 29 / 0.88);
+
+  --o-ink: #e7e1eb;
+  --o-ink-2: #cec7d5;
+  --o-muted: #a79fb0;
+  --o-faint: #7c7486;
+  --o-line: #2b2833;
+  --o-line-2: #3d3747;
+  --o-hover: #26222e;
+
+  --o-purple: #7a5aa6;
+  --o-purple-hover: #8767b4;
+  --o-purple-line: #b597e6;
+  --o-purple-ink: #c9acef;
+  --o-purple-soft: #3d3159;
+  --o-purple-wash: #2a2238;
+  --o-on-purple: #ffffff;
+
+  --o-gold: #f0c36a;
+  --o-gold-hover: #f8d790;
+  --o-gold-ink: #30230c;
+  --o-gold-text: #f0c36a;
+  --o-gold-soft: #3a2f19;
+  --o-gold-string: #e2b45a;
+  --o-playing-bg: #3d3159;
+  --o-playing-fg: #f8d790;
+
+  --o-danger: #f2b8b5;
+  --o-danger-soft: #3c1d1c;
+
+  --o-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --o-shadow-2: 0 10px 24px -8px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.3);
+  --o-shadow-3: 0 30px 80px -16px rgb(0 0 0 / 0.7), 0 10px 26px -10px rgb(0 0 0 / 0.5);
+  --o-paper-shadow: 0 0 0 1px rgb(255 255 255 / 0.04), 0 22px 60px -18px rgb(0 0 0 / 0.75), 0 0 80px -30px rgb(201 172 239 / 0.14);
+  --o-focus-ring: 0 0 0 3px rgb(181 151 230 / 0.32);
+  --o-scrim: rgb(0 0 0 / 0.55);
+}
+
+/* 原版样式表的变量改指向这里；带 [data-theme] 的选择器优先级高于原版的
+   :root[data-theme="dark"]，深浅两套都跟随。选中、延音与语法高亮色保留原版取值。 */
+html:root,
+html:root[data-theme] {
+  --bg: var(--o-desk);
+  --panel: var(--o-surface);
+  --surface: var(--o-surface);
+  --raised: var(--o-surface-2);
+  --border: var(--o-line-2);
+  --line: var(--o-line);
+  --text: var(--o-ink);
+  --muted: var(--o-muted);
+  --purple: var(--o-purple);
+  --purple-ink: var(--o-purple-ink);
+  --purple-soft: var(--o-purple-soft);
+  --gold: var(--o-gold);
+  --gold-hover: var(--o-gold-hover);
+  --gold-ink: var(--o-gold-ink);
+  --shadow: var(--o-shadow-3);
+  --hover: var(--o-hover);
+  --editor-gutter: var(--o-surface-2);
+}
+
+/* ---- 基础 ---- */
+html:root,
+html:root body {
+  background: var(--o-desk);
+  color: var(--o-ink);
+}
+html:root body { font-size: 13px; line-height: 1.5; }
+html:root button,
+html:root input,
+html:root select,
+html:root textarea { font-family: inherit; }
+html:root kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7em;
+  height: 1.7em;
+  padding: 0 0.42em;
+  border: 1px solid var(--o-line-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--o-surface);
+  color: var(--o-ink-2);
+  font: 11px/1 var(--o-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+html:root ::selection { background: var(--o-purple-soft); color: var(--o-ink); }
+html:root :focus-visible { outline: 2px solid var(--o-purple-line); outline-offset: 2px; }
+html:root input[type="range"],
+html:root input[type="checkbox"],
+html:root input[type="radio"] { accent-color: var(--o-purple); }
+
+/* 细而安静的滚动条 */
+html:root * { scrollbar-width: thin; scrollbar-color: var(--o-line-2) transparent; }
+html:root ::-webkit-scrollbar { width: 10px; height: 10px; }
+html:root ::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 99px;
+  background: var(--o-line-2) padding-box;
+}
+html:root ::-webkit-scrollbar-thumb:hover { background-color: var(--o-faint); }
+html:root ::-webkit-scrollbar-track { background: transparent; }
+
+/* 图标：元素的轮廓来自 --o-icon 遮罩，颜色跟随 currentColor */
+html:root .o-ic {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  font-size: 0 !important;
+  line-height: 0;
+  color: inherit;
+  background: currentColor;
+  -webkit-mask: var(--o-icon, none) center / 100% 100% no-repeat;
+  mask: var(--o-icon, none) center / 100% 100% no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root *,
+  html:root *::before,
+  html:root *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

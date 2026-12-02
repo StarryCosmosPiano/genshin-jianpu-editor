@@ -29,14 +29,14 @@ function buildDeco(view: EditorView): DecorationSet {
   const text = view.state.doc.toString();
   const len = text.length;
   const builder = new RangeSetBuilder<Decoration>();
-  let data: TokenData;
+  let tokens;
   try {
-    data = TokenData.parse(text);
+    tokens = TokenData.tokensFor(text);
   } catch {
     return builder.finish();
   }
   let pos = 0;
-  for (const t of data.tokens) {
+  for (const t of tokens) {
     const start = pos;
     let end = pos + t.text.length;
     pos = end;

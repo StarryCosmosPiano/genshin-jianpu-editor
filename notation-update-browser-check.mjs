@@ -315,7 +315,7 @@ async function runSave(){
  // Export has its own target and may never replace Ctrl+S's score destination.
  stage='export-target-independent';
  await page.locator('#btn-export').click();const midiSaved=savedFiles.next();
- await page.locator('.modal-box button').getByText('MIDI',{exact:true}).click();
+ await page.locator('.modal-box').getByRole('button', {name: /^MIDI(?:：|$)/}).click();
  const midi=await midiSaved;const midiBytes=await readFile(await midi.path());
  assert.equal(midiBytes.subarray(0,4).toString('ascii'),'MThd');assert(midi.suggestedFilename().endsWith('.mid'));
  await page.evaluate(()=>{const a=window.__app;a.setText(a.getText()+'// after MIDI export\n');a.scorePane.focus();});await settle();

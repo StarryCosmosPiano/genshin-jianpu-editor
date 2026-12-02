@@ -41,14 +41,24 @@ export class ScorePageViewport {
   }
 
   setPages(pages: HTMLElement[], current: number): void {
-    this.observer.disconnect();
+    // Layout normally reuses the wrappers. Keep their intersection state so
+    // an edit after a manual scroll doesn't briefly render the first page.
+    this.pages.forEach((page, index) => {
+      if (pages[index] === page) return;
+      this.observer.unobserve(page);
+      this.indexes.delete(page);
+      this.visible.delete(index);
+      this.mounted.delete(index);
+    });
+    pages.forEach((page, index) => {
+      if (this.pages[index] === page) return;
+      this.indexes.set(page, index);
+      this.observer.observe(page);
+      if (page.firstElementChild) this.mounted.add(index);
+    });
     this.pages = pages;
-    this.indexes = new Map(pages.map((page, index) => [page, index]));
-    this.visible.clear();
-    this.mounted.clear();
     this.fallback = current;
-    this.requested = null;
-    for (const page of pages) this.observer.observe(page);
+    if (this.requested !== null && this.requested >= pages.length) this.requested = null;
     this.update(true);
   }
 
@@ -65,11 +75,12 @@ export class ScorePageViewport {
     try {
       const keep = visiblePageWindow(this.visible, this.pages.length, this.fallback, this.requested);
       let changed = force;
-      this.pages.forEach((page, index) => {
-        if (keep.has(index)) {
-          if (force || !this.mounted.has(index) || !page.firstElementChild) { this.hooks.mount(index); changed = true; }
-        } else if (page.firstElementChild) { this.hooks.unmount(index); changed = true; }
-      });
+      for (const index of this.mounted) {
+        if (!keep.has(index)) { this.hooks.unmount(index); changed = true; }
+      }
+      for (const index of keep) {
+        if (force || !this.mounted.has(index)) { this.hooks.mount(index); changed = true; }
+      }
       this.mounted = keep;
       if (changed) this.hooks.changed(keep);
     } finally { this.updating = false; }

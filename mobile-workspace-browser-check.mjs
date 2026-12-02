@@ -90,8 +90,11 @@ async function assertTargetVisible(surface) {
   }, surface);
 }
 try {
-  await page.goto(url, { waitUntil: "networkidle" });
-  await page.waitForFunction(() => window.__app?.executeScoreCommand && document.getElementById("mobile-workspace-bar"));
+  await page.goto(url, { waitUntil: "commit" });
+  await page.waitForFunction(
+    () => window.__app?.getScoreEditorState().ready && document.getElementById("mobile-workspace-bar"),
+    undefined, { timeout: 45000 },
+  );
   assert.equal(await page.locator("#code-workspace").isVisible(), false, "fresh phone starts on the score, not a full-screen text pane");
   assert.equal(await page.locator("#score-pane").isVisible(), true);
   await setFixture();
@@ -224,7 +227,10 @@ try {
   const beforeTargetCheckText = (await state()).text;
   const longScore = ".Title\nTitle = {长谱输入位置检查}\nKeyAndMeters = {1=C,4/4}\n.Voice\n"
     + Array(120).fill("1 2 3 4 |").join("\n") + "]\n";
-  await page.evaluate(text => window.__app.setText(text), longScore);
+  await page.evaluate(text => {
+    window.__app.setText(text);
+    window.__app.setRhythmEditDivision(4);
+  }, longScore);
   await page.waitForFunction(() => window.__app.getScoreEditorState().ready && window.__app._sourceNotes.length >= 480);
   await page.getByRole("button", { name: "跳到声部、小节或首尾", exact: true }).tap();
   await page.getByLabel("跳转小节号", { exact: true }).fill("48");

@@ -70,7 +70,7 @@ try {
     await page.waitForSelector(".score-page-wrap");
     const light = await metrics(page);
     assert.equal(light.theme, "light", `${name}: initial theme`);
-    assert.equal(light.bg.toLowerCase(), "#fffbff", `${name}: light background`);
+    assert.equal(light.bg.toLowerCase(), "#efeaf3", `${name}: light background`);
     assert.equal(light.paper, "rgb(255, 255, 255)", `${name}: score paper`);
     assert.equal(light.viewportOverflow, false, `${name}: horizontal viewport overflow`);
     assert.ok(light.pageCount > 0, `${name}: score rendered`);
@@ -139,7 +139,7 @@ try {
     await selectTheme(page, "dark");
     const dark = await metrics(page);
     assert.equal(dark.theme, "dark", `${name}: dark theme`);
-    assert.equal(dark.bg.toLowerCase(), "#101014", `${name}: dark background`);
+    assert.equal(dark.bg.toLowerCase(), "#0f0e13", `${name}: dark background`);
     assert.equal(dark.paper, "rgb(255, 255, 255)", `${name}: dark score paper`);
     assert.equal(dark.viewportOverflow, false, `${name}: dark horizontal viewport overflow`);
     assert.equal(await page.evaluate(() => document.querySelector(".cm-editor") === window.__themeCheckEditor && document.querySelector(".score-page-wrap") === window.__themeCheckPage), true, `${name}: theme switch recreated editor or score`);
@@ -168,8 +168,7 @@ try {
       await page.locator("#btn-input-mode").click();
       await page.mouse.move(1, 500);
       assert.equal(await page.locator("#score-input-keypad").isVisible(), true, "phone: input keypad hidden");
-      assert.equal(await page.locator("#btn-input-mode").evaluate((button) => getComputedStyle(button).backgroundColor),
-        "rgb(239, 187, 82)", "phone: active input mode must use gold");
+      await page.waitForFunction(() => getComputedStyle(document.getElementById("btn-input-mode")).backgroundColor === "rgb(103, 80, 140)");
       assert.ok((await metrics(page)).score.height > 250, "phone: keypad leaves too little score space");
       await page.screenshot({ path: join(output, "phone-keypad.png") });
     }

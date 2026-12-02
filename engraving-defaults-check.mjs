@@ -81,9 +81,11 @@ async function check(label, initial, expected, extra = () => {}) {
 
 try {
   await check("fresh", null, newBrace, (result) => {
-    assert(Math.abs(result.braceWidth - 7.056 * Math.SQRT1_2) < 0.01,
+    assert(Math.abs(result.braceWidth - 25 * 0.65 * 0.42 * Math.SQRT1_2) < 0.01,
       `fresh: unexpected brace path width ${result.braceWidth}`);
-    assert.equal(result.style.measuresPerSystem, 6);
+    assert.equal(result.saved.fontSize, 25);
+    assert.equal(result.style.numberScale, 0.65);
+    assert.equal(result.style.measuresPerSystem, 4);
     assert(Math.abs(result.style.notationScale - Math.SQRT1_2) < 1e-10);
   });
   await check("legacy pair", {
@@ -91,10 +93,10 @@ try {
     pageOrientationVersion: 1, pageW: 700, pageH: 900,
     titleSize: 52, codePaneWidth: 440, beatPositionFormat: "decimal",
   }, newBrace, (result) => {
-    assert(Math.abs(result.braceWidth - 7.056 * Math.SQRT1_2) < 0.01,
+    assert(Math.abs(result.braceWidth - 25 * 0.65 * 0.42 * Math.SQRT1_2) < 0.01,
       `legacy pair: old brace geometry remained ${result.braceWidth}`);
-    assert.equal(result.style.measuresPerSystem, 6, "old default measure count was not migrated");
-    assert.equal(result.saved.engravingStyle.measuresPerSystem, 6);
+    assert.equal(result.style.measuresPerSystem, 4, "legacy four-measure preference changed");
+    assert.equal(result.saved.engravingStyle.measuresPerSystem, 4);
     assert.equal(result.style.pianoHandGap, 1.8);
     assert.equal(result.style.numberBold, true);
     assert.equal(result.pageW, 700);
@@ -112,12 +114,12 @@ try {
     { braceWidthScale: 0.7, braceStrokeWidth: 1.4 });
   await check("already new", { engravingStyle: newBrace }, newBrace);
   await check("versioned old pair", { engravingStyleVersion: 1, engravingStyle: oldBrace }, oldBrace);
-  await check("version-one density upgrade", {
+  await check("version-one saved density", {
     engravingStyleVersion: 1,
     engravingStyle: { ...oldBrace, measuresPerSystem: 4 },
   }, oldBrace, (result) => {
-    assert.equal(result.style.measuresPerSystem, 6, "version-one default count was not upgraded");
-    assert.equal(result.saved.engravingStyle.measuresPerSystem, 6);
+    assert.equal(result.style.measuresPerSystem, 4, "version-one measure count changed");
+    assert.equal(result.saved.engravingStyle.measuresPerSystem, 4);
     assert(Math.abs(result.style.notationScale - Math.SQRT1_2) < 1e-10);
   });
   await check("custom measures", {

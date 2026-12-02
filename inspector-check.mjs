@@ -95,16 +95,18 @@ try {
     };
   });
   await pane.locator('select[name="pagePreset"]').selectOption("16:9");
+  await pane.getByRole("tab", { name: "页面", exact: true }).click();
   await pane.locator('select[name="pageDirection"]').selectOption("landscape");
   await pane.locator('input[name="fontSize"]').fill("34");
+  await pane.getByRole("tab", { name: "谱首", exact: true }).click();
   await pane.locator('input[name="titleSize"]').fill("52");
-  await pane.locator('input[name="creditSize"]').fill("40");
+  await pane.locator('input[name="publicationCreditScale"]').fill("1.2");
   await page.waitForFunction(() => {
     const app = window.__app;
     return app.painter.pageWidth === 960 && app.painter.pageHeight === 540
       && app.painter.layout.fontSize === 34
       && app.painter.layout.options.titleSize === 52
-      && app.painter.layout.options.creditSize === 40;
+      && app.painter.layout.options.engravingStyle.publicationCreditScale === 1.2;
   });
   const pageDraft = await read();
   assert.equal(pageDraft.pageW, original.pageW, "paper draft must not change saved width");
@@ -168,6 +170,7 @@ try {
 
   await layoutButton.click();
   await changeScale(1.35);
+  await pane.getByRole("tab", { name: "页面", exact: true }).click();
   await pane.locator('select[name="pageDirection"]').selectOption("landscape");
   await pane.locator('input[name="fontSize"]').fill("30");
   await pane.getByRole("button", { name: "应用到全部简谱" }).click();
@@ -197,7 +200,7 @@ try {
   assert.equal((await read()).rendered, 1.35, "switch discard must restore committed engraving");
 
   const oldTitle = await page.evaluate(() => window.__app.slashOptions.title);
-  await pane.locator("details").filter({ hasText: "标题与署名" }).evaluate((details) => { details.open = true; });
+  await pane.getByRole("tab", { name: "基本", exact: true }).click();
   const titleInput = pane.getByRole("textbox", { name: "标题", exact: true });
   await titleInput.fill(`${oldTitle} 面板测试`);
   assert.equal(await page.evaluate(() => window.__app.slashOptions.title), oldTitle, "score draft must not change the document");

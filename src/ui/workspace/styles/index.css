@@ -1,0 +1,8 @@
+/* 工作区样式按图标、颜色、布局和控件依次加载。 */
+@import "./icons.css";
+@import "./tokens.css";
+@import "./shell.css";
+@import "./components.css";
+@import "./windows.css";
+@import "./mobile.css";
+@import "./palette.css";

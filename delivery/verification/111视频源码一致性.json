@@ -1,0 +1,46 @@
+{
+  "schema": "yuanqin-video-final-input-consistency-v1",
+  "passed": true,
+  "verifiedAt": "2026-11-04T05:45:28.831Z",
+  "sourceMasterSha256": "5408ac41e8d0175283b21fdffc11f1ee8fd041db6d706072c6367d41c763d9d7",
+  "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+  "timelineSha256": "d1235d38cd6ef77613b45ce071a8d230742fd6febad2449ef81d52399d405c8e",
+  "midiSha256": "7cca1b679f0e810a9af805d2088440e4d635f52c8585fc9c008c7bc7bf767c9e",
+  "timelineDeepEquality": true,
+  "timelineByteEquality": true,
+  "midiByteEquality": true,
+  "allFrameStatesEqualToRenderStartAlgorithm": true,
+  "frameStatesSha256": "59fab4de3c6324f86c7b3b258dc8c04be42c1f4a5475840ea99dd5451649680a",
+  "frameCount": 4730,
+  "fps": 20,
+  "verifiedOnsets": 2160,
+  "representedNotes": 2160,
+  "frameNoteVisits": 15022,
+  "silentFrames": 40,
+  "finalFrameEmpty": true,
+  "finalRawFrameEqualsBaseline": true,
+  "outputs": {
+    "mp4": {
+      "file": "performance.mp4",
+      "bytes": 12745295,
+      "sha256": "fcded03400af497df372fae65455846e169e4b47ef87f9c0fe17f697aab943a7",
+      "matchesPassedRenderReport": true
+    },
+    "webm": {
+      "file": "performance-transparent.webm",
+      "bytes": 12463562,
+      "sha256": "caa4a7aa66bc161ab0a14d5b0b83a0a8c988a359b1a54ee084c1c16bb3db701d",
+      "matchesPassedRenderReport": true
+    }
+  },
+  "currentModuleSha256": {
+    "video-score.ts": "f9619f4eb0c4c945780733fa65ed23a23b4f9296a05f909e86637ff895cb9b72",
+    "video-score.mjs": "a8bea328bb1ab4eb55e558a24f03ff2d832f19a6f9af3d1b0cbafa28226d3013",
+    "video-frames.mjs": "b45ff41128f584b7bb07c930c7e9e1345a2b8a7cb6d76bf34bf96051eb7e6227",
+    "video-process.mjs": "9f92ebf1dfc9b80261c9ca1bcb5965f1dfd98acbc6948ede0d8f82a5670ad8f7",
+    "score-video.mjs": "e5793147bbc52bbbcf857c35505e4b457d7d0134fe43a538f2241c9df0d31815",
+    "video-canvas.html": "7993a1f900429a90d6779f87b00288328f3daffdd03cad998aaae00714941f5b"
+  },
+  "verificationScope": "The latest compiled score preparation was compared with the actual completed render timeline.json and render-input.mid. The latest frame plan was compared frame by frame with the algorithm loaded at render start. Later changes strengthen cancellation, monotonic budgets, workload limits and validation; they do not change drawing or this full song's generated input. This is input-consistency verification, not a second full render and not a verification of the absent original QQ Bot host.",
+  "visualQuantization": "At 20 fps, multiple attacks on the same key within the same 50 ms frame share one visual state. The audio preserves every original event."
+}

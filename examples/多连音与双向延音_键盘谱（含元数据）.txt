@@ -1,0 +1,19 @@
+键盘谱
+// 每行一小节，/ 分隔拍组；未识别的其他文字作为注释保留。
+标题 = 多连音与双向延音
+1 = C
+4/4拍：
+速度 = 每分钟96四分音符(96 BPM)
+. = 32分音符
+: = 64分音符
+花括号 = 琶音（括号内两个及以上音按滚奏和弦处理）
+方括号 = 三连音（括号内三个时值按 3:2 压缩）
+尖括号 = 倚音（装饰音不增加小节拍长）
+圆括号 = 和弦（括号内音符同时发声）
+
+(Z⁣A)......../[@5:4 B..⁣S:N.:⁣D.M.⁣F.:A:⁣G..]/V......../B......../
+(N⁣H)......../M......../(⁣AA)......../[@6:4 (B⁣S)..⁣D..⁣F..⁣G..⁣H..⁣J..]/
+B......../[@7:4 V..⁣H..⁣G..⁣F..⁣D..⁣S..⁣A..]/(C⁣S)......../X......../
+[@9:8 (Z⁣S).⁣D.⁣F.⁣G.⁣H:B:⁣J.⁣Q.⁣W.⁣E.]/V......../B......../Z......../
+
+// @jpeditor {"v":2,"vc":2,"k":"k","kl":false,"kz":false,"kh":false,"n":"多连音与双向延音","bpm":96,"bu":"quarter","f":0,"m":[4,4],"s":{".":32,":":64},"ms":true,"sp":null,"nd":null,"er":false,"ri":true,"b":"a","q":"t","vb":"n","x":"g","p":"c","o":"pitch-asc","i":"钢琴","an":[{"part":0,"from":{"measure":0,"offset":"0","pitch":60,"occurrence":0},"to":{"measure":0,"offset":"1","pitch":60,"occurrence":0},"type":"note-tie","measure":0,"offset":0},{"part":0,"from":{"measure":0,"offset":"9/5","pitch":67,"occurrence":0},"to":{"measure":0,"offset":"2","pitch":67,"occurrence":0},"type":"note-tie","measure":0,"offset":1.8},{"part":0,"from":{"measure":1,"offset":"23/6","pitch":71,"occurrence":0},"to":{"measure":2,"offset":"0","pitch":71,"occurrence":0},"type":"note-tie","measure":1,"offset":3.8333333333333335},{"part":0,"from":{"measure":2,"offset":"0","pitch":71,"occurrence":0},"to":{"measure":2,"offset":"1","pitch":71,"occurrence":0},"type":"note-tie","measure":2,"offset":0},{"part":0,"from":{"measure":3,"offset":"8/9","pitch":76,"occurrence":0},"to":{"measure":3,"offset":"1","pitch":76,"occurrence":0},"type":"note-tie","measure":3,"offset":0.8888888888888888},{"type":"triplet","part":0,"voice":1,"measure":0,"offset":1,"scope":"voice","ratioNumerator":5,"ratioDenominator":4,"end":2,"sustainEnd":4,"members":[0.25,0.25,0.25,0.25,0.25],"memberRests":[false,false,false,false,false],"memberContinuations":[true,false,false,false,false],"restoreUnit":0.25,"ordinary":[{"part":0,"offset":2,"duration":2,"rest":false},{"part":1,"offset":1,"duration":0.25,"rest":false},{"part":1,"offset":1.25,"duration":0.25,"rest":false},{"part":1,"offset":1.5,"duration":0.25,"rest":false},{"part":1,"offset":1.75,"duration":0.25,"rest":false}],"beatSlices":true},{"type":"triplet","part":0,"voice":1,"measure":1,"offset":3,"scope":"all","ratioNumerator":6,"ratioDenominator":4,"end":4,"sustainEnd":5,"members":[0.25,0.25,0.25,0.25,0.25,0.25],"memberRests":[false,false,false,false,false,false],"restoreUnit":0.25,"ordinary":[{"part":1,"offset":3,"duration":1,"rest":false}],"beatSlices":true},{"type":"triplet","part":0,"voice":1,"measure":2,"offset":1,"scope":"all","ratioNumerator":7,"ratioDenominator":4,"end":2,"members":[0.25,0.25,0.25,0.25,0.25,0.25,0.25],"memberRests":[false,false,false,false,false,false,false],"memberContinuations":[true,false,false,false,false,false,false],"restoreUnit":0.25,"ordinary":[{"part":1,"offset":1,"duration":1,"rest":false}],"beatSlices":true},{"type":"triplet","part":0,"voice":1,"measure":3,"offset":0,"scope":"voice","ratioNumerator":9,"ratioDenominator":8,"end":1,"sustainEnd":4,"members":[0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.125,0.125],"memberRests":[false,false,false,false,false,false,false,false,false],"restoreUnit":0.125,"ordinary":[{"part":0,"offset":1,"duration":3,"rest":false},{"part":1,"offset":0,"duration":0.5,"rest":false},{"part":1,"offset":0.5,"duration":0.5,"rest":false}],"beatSlices":true}]}

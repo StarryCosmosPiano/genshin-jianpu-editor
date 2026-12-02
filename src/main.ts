@@ -1,4 +1,4 @@
-import "./styles.css";
+import { setupWorkspaceControls } from "./ui/workspace/setup";
 import { MetaData } from "./smufl/smufl";
 import { ensureFontsReady } from "./common/measure";
 import { asset } from "./common/asset";
@@ -11,6 +11,15 @@ import { wireStaffPreview } from "./staff-preview/controller";
 import { initializeWorkspaceMode, isTouchWorkspace } from "./bootstrap/device-mode";
 import { wireMobileWorkspace } from "./bootstrap/mobile-workspace";
 import { initializeMobileFiles } from "./bootstrap/mobile-files";
+
+// Only builds with the optional licensed font emit a font URL.
+const interfaceFonts = import.meta.glob<string>("./assets/fonts/SDK_SC_Web.woff2", {
+  eager: true, query: "?url", import: "default",
+});
+const bundledFont = interfaceFonts["./assets/fonts/SDK_SC_Web.woff2"];
+if (bundledFont && typeof FontFace !== "undefined") {
+  document.fonts.add(new FontFace("EditorBundledSDK", `url("${bundledFont}")`, { weight: "100 900", display: "swap" }));
+}
 
 // Use the same Bravura font for measurement and drawing.
 async function registerBravura(): Promise<void> {
@@ -57,6 +66,7 @@ async function boot(): Promise<void> {
   wireStaffPreview(app);
   wireMobileWorkspace(app);
   initializeMobileFiles(app);
+  setupWorkspaceControls(app);
   document.addEventListener("editor:update-ready", () => {
     app.reportFileStatus("新版本已就绪。当前编辑会保留，请保存后手动刷新。");
   });

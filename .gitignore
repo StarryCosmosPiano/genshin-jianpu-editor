@@ -36,6 +36,7 @@ examples/*.mid
 !examples/Avid - 86 -不存在的战区.mid
 examples/所念皆星河*
 src/assets/soundfonts/*.sf2
+src/assets/fonts/SDK_SC_Web.*
 
 # pdf.js 位图解码器 wasm：来自 pdfjs-dist 包，构建时从 node_modules 拷入（见 vite.config.ts），不入库
 public/redist/pdfjs

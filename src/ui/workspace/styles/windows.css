@@ -1,0 +1,516 @@
+/* ==========================================================================
+   重新编排后的窗口：设置（左侧分类）、乐谱与排版（顶部分页）、右键菜单、
+   JPW 的“乐谱”说明卡片。结构由 ui/dialog-enhance.ts、ui/inspector-enhance.ts、
+   ui/context-menu.ts 在运行时整理，这里只负责样子。
+   ========================================================================== */
+
+/* ---------- 分页 ---------- */
+html:root .o-tabs__tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--o-muted);
+  font: 13px/1.2 var(--o-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--o-ease), color 140ms var(--o-ease), box-shadow 140ms var(--o-ease);
+}
+html:root .o-tabs__tab:hover { background: var(--o-hover); color: var(--o-ink); }
+html:root .o-tabs__tab[aria-selected="true"],
+html:root .o-tabs__tab[aria-selected="true"]:hover {
+  background: var(--o-surface);
+  color: var(--o-purple-ink);
+  box-shadow: var(--o-shadow-1), inset 0 0 0 1px var(--o-line);
+}
+html:root .o-tabs__tab:focus-visible { outline: 2px solid var(--o-purple-line); outline-offset: -2px; }
+html:root .o-tabs__tab .o-ic { width: 18px; height: 18px; opacity: 0.8; }
+html:root .o-tabs__tab[aria-selected="true"] .o-ic { opacity: 1; }
+/* 有提醒（例如未指定用途的括号）时，在分页标签上点一个金色圆点。 */
+html:root .o-tabs__tab[data-attention]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--o-gold-string);
+}
+html:root .o-tabs__panel:focus { outline: none; }
+
+/* 横向：乐谱、排版面板顶部的分段标签，滚动时固定在顶部 */
+html:root .o-tabs--horizontal > .o-tabs__list {
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  margin: 0 0 6px;
+  padding: 3px;
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+  background: var(--o-surface-2);
+  /* 不透明的衬底，遮住滚到标签上方和四周的内容 */
+  box-shadow: 0 0 0 8px var(--o-surface);
+}
+html:root .o-tabs--horizontal .o-tabs__tab {
+  flex: 1 1 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+
+/* 纵向：设置窗口左侧的分类 */
+html:root .o-tabs--vertical {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+html:root .o-tabs--vertical > .o-tabs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 10px;
+  border-right: 1px solid var(--o-line);
+  background: var(--o-surface-2);
+}
+html:root .o-tabs--vertical .o-tabs__tab {
+  justify-content: flex-start;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--o-r-md);
+  text-align: left;
+}
+html:root .o-tabs--vertical .o-tabs__tab[aria-selected="true"] .o-ic { color: var(--o-purple-line); }
+html:root .o-tabs--vertical > .o-tabs__panels {
+  min-height: 0;
+  padding: 6px 26px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* ---------- 分组与行 ---------- */
+/* 分组里的行用了 grid 布局，hidden 属性需要显式生效 */
+html:root .o-tabs__panel [hidden],
+html:root .o-tabs__panel[hidden] { display: none !important; }
+html:root .o-group-box { margin: 18px 0 0; }
+html:root .o-tabs__panel > .o-group-box:first-child { margin-top: 12px; }
+html:root .o-group-box[hidden] { display: none; }
+html:root .o-group-box__title {
+  margin: 0 0 4px;
+  padding: 0 0 7px;
+  border-bottom: 1px solid var(--o-line);
+  color: var(--o-ink);
+  font: 13.5px/1.3 var(--o-font-ui);
+  letter-spacing: 0.02em;
+}
+html:root .o-note,
+html:root .o-tabs__panel .modal-hint,
+html:root .o-tabs__panel .modal-note {
+  margin: 4px 0 8px;
+  color: var(--o-muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+html:root .o-note[data-tone="warn"] { color: var(--o-gold-text); }
+
+/* 标签在左、控件在右；勾选项是右侧的开关 */
+html:root .o-tabs__panel .modal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 42px;
+  margin: 0;
+  padding: 3px 0;
+}
+html:root .o-tabs__panel .modal-row > span {
+  min-width: 0;
+  color: var(--o-ink-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+html:root .o-tabs__panel .modal-row:has(> input[type="checkbox"]),
+html:root .o-tabs__panel .modal-row.o-row--action {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+html:root .o-tabs__panel .modal-row > :is(input:not([type="checkbox"]):not([type="range"]):not([type="color"]), select) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+html:root .o-tabs__panel .modal-row > input[type="color"] { justify-self: end; }
+html:root .o-tabs__panel .modal-row > button { justify-self: end; }
+html:root .o-tabs__panel .engraving-control {
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 1.35fr) 58px;
+  gap: 14px;
+  min-height: 42px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+html:root .o-tabs__panel .engraving-control > span { color: var(--o-ink-2); }
+html:root .o-tabs__panel .engraving-control output,
+html:root .o-range-value {
+  color: var(--o-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+html:root .o-tabs__panel .modal-row.o-row--range {
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 1.2fr) 48px;
+}
+html:root .o-tabs__panel input[type="range"] { width: 100%; min-width: 0; margin: 0; }
+
+html:root .o-tabs__panel :is(input:not([type="checkbox"]):not([type="range"]), select):disabled {
+  border-color: var(--o-line);
+  background: var(--o-surface-2);
+  color: var(--o-faint);
+  cursor: not-allowed;
+}
+html:root .o-tabs__panel input[type="range"]:disabled { opacity: 0.45; }
+html:root .o-tabs__panel .modal-row input[type="color"] {
+  width: 40px;
+  min-width: 0;
+  height: 28px;
+  padding: 2px;
+}
+html:root .o-tabs__panel input[type="color"]:disabled { opacity: 0.45; cursor: not-allowed; }
+html:root .o-tabs__panel > .o-note:first-child { margin-top: 14px; }
+
+/* 开关 */
+html:root .o-tabs__panel input[type="checkbox"] {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 20px !important;
+  margin: 0 !important;
+  border: 0;
+  border-radius: 99px;
+  background: var(--o-line-2);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: background-color 160ms var(--o-ease);
+}
+html:root .o-tabs__panel input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(29 17 43 / 0.3);
+  transition: transform 160ms var(--o-ease);
+}
+html:root .o-tabs__panel input[type="checkbox"]:checked { background: var(--o-purple); }
+html:root .o-tabs__panel input[type="checkbox"]:checked::before { transform: translateX(16px); }
+html:root .o-tabs__panel input[type="checkbox"]:focus-visible { outline: 2px solid var(--o-purple-line); outline-offset: 2px; }
+html:root .o-tabs__panel input[type="checkbox"]:disabled { cursor: not-allowed; opacity: 0.45; }
+
+html:root .o-live-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--o-gold-soft);
+  color: var(--o-gold-text);
+  font-size: 11px;
+  vertical-align: 1px;
+}
+html:root .o-inline-action,
+html:root .o-popover__actions button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--o-line-2);
+  border-radius: var(--o-r-md);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: 13px/1 var(--o-font-ui);
+  cursor: pointer;
+}
+html:root .o-inline-action:hover:not(:disabled),
+html:root .o-popover__actions button:hover:not(:disabled) {
+  border-color: var(--o-purple-line);
+  background: var(--o-purple-wash);
+  color: var(--o-purple-ink);
+}
+html:root .o-inline-action:disabled { opacity: 0.5; cursor: default; }
+html:root .o-row__actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ---------- 设置窗口 ---------- */
+html:root .modal-box.options-box.o-settings {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, calc(100vw - 36px));
+  height: min(620px, calc(100dvh - 36px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+html:root .o-settings > .modal-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 14px 12px 24px;
+  border-bottom: 1px solid var(--o-line);
+}
+html:root .o-dialog-close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--o-muted);
+  cursor: pointer;
+}
+html:root .o-dialog-close::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--oi-close) center / 100% no-repeat;
+  mask: var(--oi-close) center / 100% no-repeat;
+}
+html:root .o-dialog-close:hover { background: var(--o-hover); color: var(--o-ink); }
+html:root .o-settings__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+html:root .o-settings > .modal-footer {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 14px 24px;
+  border-top: 1px solid var(--o-line);
+  background: var(--o-surface);
+}
+html:root .o-settings .modal-row > span { flex: 1 1 auto; }
+html:root .o-settings .o-tabs__panel .modal-row {
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 0.95fr);
+}
+html:root .o-settings .o-tabs__panel .modal-row:has(> input[type="checkbox"]) { grid-template-columns: minmax(0, 1fr) auto; }
+html:root .o-settings .o-tabs__panel .modal-row.o-row--range { grid-template-columns: minmax(0, 1fr) minmax(140px, 1fr) 48px; }
+/* 各声部颜色行：开关、“启用”和取色器靠右 */
+html:root .o-settings .modal-row > span:last-child:has(> input[type="color"]) {
+  display: inline-flex !important;
+  justify-content: flex-end;
+  justify-self: end;
+  color: var(--o-muted);
+  font-size: 12px;
+}
+/* 音源：原来的折叠节去掉标题与边框，直接铺在分组里 */
+html:root .o-settings .o-settings__sound {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+html:root .o-settings .o-settings__sound > summary { display: none; }
+html:root .o-settings .soundfont-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+html:root .o-settings .soundfont-assignment-list { margin-top: 4px; }
+html:root .o-settings .soundfont-assignment-list[hidden] { display: none; }
+
+/* ---------- 乐谱、排版面板 ---------- */
+/* 分页标签吸附在面板顶部：内容区不留上内边距，间距改由第一行内容的外边距提供 */
+html:root #inspector-pane .inspector-content:has(> .o-enhanced) { padding-top: 0; }
+html:root .inspector-content > .o-enhanced > :first-child { margin-top: 14px; }
+html:root .o-score-body > .midi-import-info {
+  margin: 0 0 14px;
+  color: var(--o-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+html:root .o-score-body > [data-slash-import="error"]:not([hidden]) { margin-top: 14px; }
+html:root .o-score-body .slash-symbol-grid { margin: 6px 0 4px; }
+/* “音符自身时值 / 空格时值 / 空拍 / 保留 0”：控件跟标签同一行，说明文字在下面占满整行 */
+html:root .o-score-body .modal-row:has(> .slash-space-control) { row-gap: 2px; padding-bottom: 8px; }
+html:root .o-score-body .modal-row:has(> .slash-space-control > input[type="checkbox"]) { grid-template-columns: minmax(0, 1fr) auto; }
+html:root .o-score-body .slash-space-control { display: contents; }
+html:root .o-score-body .slash-space-control > :is(select, input) { grid-column: 2; justify-self: stretch; }
+html:root .o-score-body .slash-space-control > input[type="checkbox"] { justify-self: end; }
+html:root .o-score-body .slash-space-control small {
+  grid-column: 1 / -1;
+  max-width: none;
+  color: var(--o-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+}
+html:root .o-score-body .slash-meter-hint { margin: 6px 0 2px; padding: 9px 12px; font-size: 12px; line-height: 1.6; }
+html:root .o-score-body .midi-import-warning:not([hidden]) { margin: 8px 0; padding: 9px 12px; font-size: 12px; line-height: 1.6; }
+/* 原版用内联样式缩进的键盘谱子选项 */
+html:root .o-score-body .modal-row[style*="padding-left"] { padding-left: 18px !important; }
+
+html:root .o-layout-body > .engraving-hint { margin: 0 0 12px; }
+html:root .o-layout-body .engraving-workspace { gap: 0; }
+html:root .o-layout-body .engraving-controls[hidden] { display: none; }
+html:root .o-layout-body .engraving-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 22px 0 0;
+  padding: 0 12px;
+  min-height: 32px;
+  border: 1px solid var(--o-line-2);
+  border-radius: var(--o-r-md);
+  background: transparent;
+  color: var(--o-ink-2);
+  font: 13px/1 var(--o-font-ui);
+  cursor: pointer;
+}
+html:root .o-layout-body .engraving-reset::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  -webkit-mask: var(--oi-undo) center / 100% no-repeat;
+  mask: var(--oi-undo) center / 100% no-repeat;
+}
+html:root .o-layout-body .engraving-reset:hover { border-color: var(--o-faint); background: var(--o-hover); color: var(--o-ink); }
+
+@container inspector-window (max-width: 470px) {
+  html:root .o-tabs__panel .modal-row:not(:has(> input[type="checkbox"])):not(.o-row--action) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px 0;
+  }
+  html:root .o-tabs__panel .engraving-control { grid-template-columns: minmax(80px, 1fr) minmax(0, 1.2fr) 48px; gap: 8px; }
+  html:root .o-tabs--horizontal .o-tabs__tab { padding: 0 4px; font-size: 12.5px; }
+}
+
+/* ---------- 右键菜单 ---------- */
+html:root .score-input-context-menu.o-ctx {
+  display: flex;
+  flex-direction: column;
+  width: 316px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+html:root .o-ctx .score-input-context-title {
+  margin: 0 0 2px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--o-line);
+  color: var(--o-muted);
+  font-size: 12px;
+}
+html:root .o-ctx__group { padding: 7px 2px 5px; }
+html:root .o-ctx__group + .o-ctx__group { border-top: 1px solid var(--o-line); }
+html:root .o-ctx__label {
+  padding: 0 6px 5px;
+  color: var(--o-faint);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+}
+html:root .o-ctx__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+html:root .o-ctx__group--duration .o-ctx__grid { grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.25fr); }
+html:root .o-ctx__group--tuplet .o-ctx__grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
+html:root .o-ctx__group--mark .o-ctx__grid,
+html:root .o-ctx__group--measure .o-ctx__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html:root .o-ctx__group--other .o-ctx__grid { grid-template-columns: minmax(0, 1fr); }
+html:root .score-input-context-menu.o-ctx button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--o-r-sm);
+  background: var(--o-surface-2);
+  color: var(--o-ink);
+  font: 13px/1.2 var(--o-font-ui);
+  text-align: center;
+  white-space: nowrap;
+}
+html:root .o-ctx__group--ornament button,
+html:root .o-ctx__group--other button { justify-content: flex-start !important; padding: 0 10px !important; }
+html:root .score-input-context-menu.o-ctx button:hover:not(:disabled),
+html:root .score-input-context-menu.o-ctx button:focus-visible:not(:disabled) {
+  outline: none;
+  border-color: var(--o-purple-soft);
+  background: var(--o-purple-wash);
+  color: var(--o-purple-ink);
+}
+html:root .score-input-context-menu.o-ctx button:focus-visible { box-shadow: inset 0 0 0 1px var(--o-purple-line); }
+html:root .score-input-context-menu.o-ctx button:disabled {
+  background: transparent;
+  color: var(--o-faint);
+  cursor: not-allowed;
+}
+html:root .score-input-context-menu.o-ctx button[data-tone="danger"]:not(:disabled) { color: var(--o-danger); }
+html:root .score-input-context-menu.o-ctx button[data-tone="danger"]:hover:not(:disabled) {
+  border-color: var(--o-danger-soft);
+  background: var(--o-danger-soft);
+  color: var(--o-danger);
+}
+/* 时值小按钮：上面音符、下面数字 */
+html:root .score-input-context-menu.o-ctx button.o-ctx__note {
+  flex-direction: column;
+  gap: 1px;
+  min-height: 46px;
+  padding: 3px 0 4px;
+}
+html:root .o-ctx__glyph {
+  display: block;
+  height: 22px;
+  overflow: visible;
+  font: 20px/1 "Bravura", "Segoe UI Symbol", serif;
+  transform: translateY(8px);
+}
+html:root .o-ctx__glyph[data-division="全"] { transform: translateY(2px); }
+html:root .o-ctx__caption { color: var(--o-muted); font-size: 10.5px; line-height: 1; }
+html:root .score-input-context-menu.o-ctx button:hover:not(:disabled) .o-ctx__caption { color: inherit; }
+
+/* ---------- JPW 的“乐谱”说明卡片 ---------- */
+html:root .o-popover {
+  position: fixed;
+  z-index: 140;
+  width: min(340px, calc(100vw - 16px));
+  padding: 16px 18px 12px;
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  box-shadow: var(--o-shadow-3);
+  animation: o-pop 140ms var(--o-ease);
+}
+html:root .o-popover__title { margin: 0 0 6px; font-size: 14.5px; }
+html:root .o-popover .o-note { margin: 0 0 12px; }
+html:root .o-popover__actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+html:root .o-popover__actions + .o-note { margin: 0; font-size: 11.5px; color: var(--o-faint); }
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 640px) {
+  html:root .modal-box.options-box.o-settings { height: calc(100dvh - 24px); width: calc(100vw - 16px); }
+  html:root .o-tabs--vertical { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  html:root .o-tabs--vertical > .o-tabs__list {
+    flex-direction: row;
+    padding: 8px 10px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--o-line);
+  }
+  html:root .o-tabs--vertical .o-tabs__tab { flex: 0 0 auto; height: 34px; }
+  html:root .o-tabs--vertical > .o-tabs__panels { padding: 4px 16px 18px; }
+  html:root .o-settings .o-tabs__panel .modal-row:not(:has(> input[type="checkbox"])) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}

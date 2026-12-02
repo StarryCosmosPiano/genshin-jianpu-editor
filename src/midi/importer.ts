@@ -284,7 +284,8 @@ function inferHands(parsed: ParsedMidi): { mode: "single" | "double"; split: num
   }
 
   const pitches = parsed.notes.map((n) => n.pitch);
-  let c0 = Math.min(...pitches), c1 = Math.max(...pitches);
+  let c0 = Infinity, c1 = -Infinity;
+  for (const pitch of pitches) { c0 = Math.min(c0, pitch); c1 = Math.max(c1, pitch); }
   let a: number[] = [], b: number[] = [];
   for (let iter = 0; iter < 12; iter++) {
     a = []; b = [];
@@ -300,18 +301,16 @@ function inferHands(parsed: ParsedMidi): { mode: "single" | "double"; split: num
   return { mode: double ? "double" : "single", split: double ? split : 60 };
 }
 
-export function analyzeMidi(parsed: ParsedMidi): MidiAnalysis {
-  const notes = workNotes(parsed);
-  const groups = onsetGroups(notes);
-  markTriplets(groups, 64);
-  const tripletSources = new Set<ParsedMidiNote>();
-  for (const group of groups) if (group.triplet) for (const note of group.notes) tripletSources.add(note.source);
+function durationStatistics(notes: readonly WorkNote[], tripletSources?: ReadonlySet<ParsedMidiNote>) {
   const counts: MidiDurationCounts = { 4: 0, 8: 0, 16: 0, 32: 0, 64: 0, 128: 0 };
+  const durations = new Map<number, ReturnType<typeof classifyDuration>>();
   let tripletNoteCount = 0;
   for (const note of notes) {
-    const classified = classifyDuration(note.end - note.start);
+    const duration = note.end - note.start;
+    let classified = durations.get(duration);
+    if (!classified) { classified = classifyDuration(duration); durations.set(duration, classified); }
     counts[classified.division]++;
-    if (tripletSources.has(note.source) || classified.triplet) tripletNoteCount++;
+    if (classified.triplet || tripletSources?.has(note.source)) tripletNoteCount++;
   }
   let recommended: MidiQuantizeDivision = 4;
   for (const division of DIVISIONS) {
@@ -328,6 +327,16 @@ export function analyzeMidi(parsed: ParsedMidi): MidiAnalysis {
     suspectedGraceDivision = finestPresent;
     suspectedGraceCount = finestCount;
   }
+  return { counts, tripletNoteCount, recommended, suspectedGraceDivision, suspectedGraceCount };
+}
+
+export function analyzeMidi(parsed: ParsedMidi): MidiAnalysis {
+  const notes = workNotes(parsed);
+  const groups = onsetGroups(notes);
+  markTriplets(groups, 64);
+  const tripletSources = new Set<ParsedMidiNote>();
+  for (const group of groups) if (group.triplet) for (const note of group.notes) tripletSources.add(note.source);
+  const { counts, tripletNoteCount, recommended, suspectedGraceDivision, suspectedGraceCount } = durationStatistics(notes, tripletSources);
   const hand = inferHands(parsed);
   const gestures = detectMidiSlashGestures(parsed, recommended);
   const time = parsed.timeSignatures[0];
@@ -390,9 +399,11 @@ function quantizeHand(
   detectTriplets: boolean,
   sourceTriplets: readonly MidiSlashGesture[] = [],
   preserveSourceRhythmSpelling = false,
+  preserveIndependentNoteEnds = false,
 ): HandEvents {
-  const groups = onsetGroups(notes, preserveSourceRhythmSpelling ? 1e-8 : 1 / 64);
-  const tripletGroups = detectTriplets && !preserveSourceRhythmSpelling ? markTriplets(groups, division) : 0;
+  const groups = onsetGroups(notes, preserveSourceRhythmSpelling || preserveIndependentNoteEnds ? 1e-8 : 1 / 64);
+  const tripletGroups = detectTriplets && !preserveSourceRhythmSpelling && !preserveIndependentNoteEnds
+    ? markTriplets(groups, division) : 0;
   // A local group can remain complete even when another hand has an ordinary
   // attack between its members. Register the exact decisions used below, so
   // export never drops those attacks after consulting only the global stream.
@@ -435,7 +446,7 @@ function quantizeHand(
   for (const group of groups) {
     for (const note of group.notes) {
       let start: number, end: number, triplet: TripletMark | null = null;
-      if (preserveSourceRhythmSpelling) {
+      if (preserveSourceRhythmSpelling || preserveIndependentNoteEnds) {
         // The TXT bridge already supplied exact per-voice timing. Rounding it
         // again creates binary-grid attacks alongside restored tuplet members.
         start = note.start;
@@ -461,6 +472,19 @@ function quantizeHand(
   }
 
   quantized.sort((a, b) => a.start - b.start || b.pitch - a.pitch);
+  if (preserveIndependentNoteEnds) {
+    // Each record is an occurrence, including equal pitches with equal
+    // onsets. The independent writer slices notation at every boundary and
+    // connects these records by identity rather than a shared chord tail.
+    if (quantized.some((note) => [note.start, note.end].some((value) =>
+      Math.abs(value * 32 - Math.round(value * 32)) > 1e-8))) {
+      throw new Error("SCORE_MIDI_FAITHFUL_TIMING_UNSUPPORTED");
+    }
+    return {
+      events: quantized.map((note) => ({ ...note, sourceEnds: [note.end], pitches: [note.pitch] })),
+      tripletGestures: [], tripletGroups: 0, simplifiedOverlaps: 0,
+    };
+  }
   const chords: QuantizedChord[] = [];
   let simplifiedOverlaps = 0;
   for (const note of quantized) {
@@ -827,6 +851,82 @@ function applyMidiTempoMarks(
   return score.tempoMarks.length;
 }
 
+// quantizeHand orders attacks by start. Carry every still-sounding occurrence
+// across barlines, in its original order, visiting later attacks only once.
+function* eventsInMeasures(bounds: readonly MeasureBound[], events: readonly QuantizedChord[]) {
+  let next = 0;
+  let overlapping: QuantizedChord[] = [];
+  for (const [index, bound] of bounds.entries()) {
+    overlapping = overlapping.filter(event => event.end > bound.start + 1e-8);
+    while (next < events.length && events[next].start < bound.end - 1e-8) {
+      const event = events[next++];
+      if (event.end > bound.start + 1e-8) overlapping.push(event);
+    }
+    yield { index, bound, overlapping };
+  }
+}
+
+/** Write independent source occurrences using the existing per-note tie model.
+ * Every attack/release splits the hand's current chord, so one chord tone can
+ * stop while another continues, and a fresh same-pitch attack stays distinct. */
+function makeIndependentPart(
+  bounds: MeasureBound[],
+  hand: "right" | "left" | null,
+  events: QuantizedChord[],
+  fifths: number,
+  metadata?: { instrumentName: string; voiceIndex: number; sourceTrack: number },
+  preserveSourceRhythmSpelling = false,
+): Part {
+  const part = new Part();
+  part.hand = hand;
+  if (metadata) {
+    part.instrumentName = metadata.instrumentName;
+    part.voiceIndex = metadata.voiceIndex;
+    part.sourceTrack = metadata.sourceTrack;
+  }
+  const lastByOccurrence = new Map<QuantizedChord, Note>();
+  for (const { index, bound, overlapping } of eventsInMeasures(bounds, events)) {
+    const measure = new Measure(index);
+    measure.position = new Fraction(Math.round(bound.start * 32), 32);
+    measure.time = new Time(bound.beats, bound.beatType);
+    measure.timeChange = index > 0 && bound.timeChange;
+    measure.key = new Key();
+    measure.key.fifths = fifths;
+    if (index === bounds.length - 1) measure.barline = BarStyle.LIGHT_HEAVY;
+    const beatDuration = bound.beatType === 8 && bound.beats >= 6 && bound.beats % 3 === 0
+      ? 1.5 : 4 / bound.beatType;
+    const boundaries = [...new Set([bound.start, bound.end, ...overlapping.flatMap((event) =>
+      [Math.max(bound.start, event.start), Math.min(bound.end, event.end)])])].sort((a, b) => a - b);
+    for (let at = 0; at + 1 < boundaries.length; at++) {
+      const start = boundaries[at]!, end = boundaries[at + 1]!;
+      const active = overlapping.filter((event) => event.start <= start + 1e-8 && event.end >= end - 1e-8)
+        .sort((a, b) => b.pitches[0]! - a.pitches[0]! || a.start - b.start);
+      const chords = addSegment(measure, start - bound.start, end - start,
+        active.map((event) => event.pitches[0]!), fifths, null, preserveSourceRhythmSpelling, beatDuration);
+      // addSegment's legacy pitch-only ties are appropriate for unique
+      // pitches, but cannot identify overlapping equal-pitch occurrences.
+      for (const chord of chords) for (const note of chord.notes) {
+        note.tiePrev = note.tieNext = null;
+        note.tieStart = note.tieEnd = false;
+      }
+      for (const chord of chords) active.forEach((event, member) => {
+        const note = chord.notes[member]!;
+        const previous = lastByOccurrence.get(event);
+        if (previous) {
+          previous.tieNext = note;
+          previous.tieStart = true;
+          note.tiePrev = previous;
+          note.tieEnd = true;
+        }
+        lastByOccurrence.set(event, note);
+      });
+    }
+    measure.init({ keepChords: true, primaryVoice: true });
+    part.measures.push(measure);
+  }
+  return part;
+}
+
 function makePart(
   bounds: MeasureBound[],
   hand: "right" | "left" | null,
@@ -847,8 +947,7 @@ function makePart(
   // overlaps. Remember its last notated fragment so a release beyond a
   // barline becomes one adjacent tie chain instead of a new attack.
   const eventLastChord = new Map<QuantizedChord, Chord>();
-  for (let mi = 0; mi < bounds.length; mi++) {
-    const bound = bounds[mi];
+  for (const { index: mi, bound, overlapping } of eventsInMeasures(bounds, events)) {
     const beatDuration = bound.beatType === 8
       && bound.beats >= 6
       && bound.beats % 3 === 0
@@ -862,7 +961,6 @@ function makePart(
     measure.key.fifths = fifths;
     if (mi === bounds.length - 1) measure.barline = BarStyle.LIGHT_HEAVY;
     let cursor = bound.start;
-    const overlapping = events.filter((e) => e.end > bound.start + 1e-8 && e.start < bound.end - 1e-8);
     for (const event of overlapping) {
       const start = Math.max(bound.start, event.start);
       const end = Math.min(bound.end, event.end);
@@ -993,14 +1091,14 @@ function normalizedTrackAssignments(parsed: ParsedMidi, options: MidiImportOptio
 }
 
 export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): MidiImportResult {
-  const analysis = analyzeMidi(parsed);
+  const notes = workNotes(parsed);
   // Keyboard/number TXT already carries grace, arpeggio, and triplet
   // semantics in its delimiters.  Running the heuristic MIDI gesture
   // detector over that synthetic MIDI can reinterpret the return notes of an
   // explicit mordent triplet as grace notes on the following attack.  In the
   // source-rhythm-preserving path those decorations are restored directly by
   // the TXT importer, so keep the heuristic detector out of the round trip.
-  const detectedGestures: MidiSlashGestureAnalysis = options.preserveSourceRhythmSpelling
+  const detectedGestures: MidiSlashGestureAnalysis = options.preserveSourceRhythmSpelling || options.preserveIndependentNoteEnds
     ? { grace: [], arpeggio: [], triplet: [] }
     : detectMidiSlashGestures(parsed, options.quantize);
   const gestures: MidiSlashGestureAnalysis = {
@@ -1008,9 +1106,9 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
     triplet: options.detectTriplets ? detectedGestures.triplet : [],
   };
   const ensembleMode = options.scoreMode === "ensemble";
-  const resolvedMode = options.handMode === "auto" ? analysis.autoHandMode : options.handMode;
+  const resolvedMode = options.handMode === "auto" ? inferHands(parsed).mode : options.handMode;
   const sourceNotes = snapDetectedArpeggios(
-    workNotes(parsed).filter((note) => !isDetectedGraceNote(note, gestures)),
+    notes.filter((note) => !isDetectedGraceNote(note, gestures)),
     gestures,
   );
   const assignments = ensembleMode ? normalizedTrackAssignments(parsed, options) : [];
@@ -1021,6 +1119,7 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
   let quantized = streams.map((notes) => quantizeHand(
     notes, options.quantize, options.detectTriplets, [],
     options.preserveSourceRhythmSpelling,
+    options.preserveIndependentNoteEnds,
   ));
   // Local quantization is authoritative: an interleaved global candidate can
   // accidentally reuse a humanized member of a different local tuplet. Never
@@ -1045,6 +1144,7 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
     quantized = streams.map((notes) => quantizeHand(
       notes, options.quantize, options.detectTriplets, sourceTriplets,
       options.preserveSourceRhythmSpelling,
+      options.preserveIndependentNoteEnds,
     ));
   }
   // The cache records adopted decisions, including an explicit empty list.
@@ -1078,12 +1178,10 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
   const openingMeasureLength = openingSignature
     ? openingSignature.beats * 4 / openingSignature.beatType
     : options.beats * 4 / options.beatType;
-  const end = Math.max(
-    openingMeasureLength,
-    ...quantized.flatMap((part) => part.events.map((event) => event.end)),
-  );
+  let end = Math.max(openingMeasureLength, options.preserveIndependentNoteEnds ? parsed.endTick / parsed.ppq : 0);
+  for (const part of quantized) for (const event of part.events) end = Math.max(end, event.end);
   const warnings: string[] = [];
-  if (analysis.keyChangeCount > 0) warnings.push(`忽略了 ${analysis.keyChangeCount} 次中途调号变化`);
+  if (parsed.keySignatures.length > 1) warnings.push(`忽略了 ${parsed.keySignatures.length - 1} 次中途调号变化`);
   if (ensembleMode) {
     const assigned = new Set(assignments.map((item) => item.track));
     const omitted = parsed.tracks.filter((track) => track.noteCount > 0 && !assigned.has(track.index));
@@ -1099,15 +1197,16 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
   score.instrumentName = options.instrumentName?.trim() ?? "";
   score.tempoBpm = Math.max(
     0.1,
-    Math.round((options.tempoBpm ?? analysis.tempoBpm) * 10) / 10,
+    Math.round((options.tempoBpm ?? Math.round(parsed.tempos[0]?.bpm ?? 90)) * 10) / 10,
   );
   score.tempoBeatUnit = options.tempoBeatUnit ?? "quarter";
+  const writePart = options.preserveIndependentNoteEnds ? makeIndependentPart : makePart;
   if (ensembleMode) {
     score.ensemble = true;
     score.instrumentName = "";
     for (let i = 0; i < assignments.length; i++) {
       const assignment = assignments[i];
-      score.parts.push(makePart(bounds, null, quantized[i].events, options.fifths, {
+      score.parts.push(writePart(bounds, null, quantized[i].events, options.fifths, {
         instrumentName: assignment.instrumentName,
         voiceIndex: assignment.voice,
         sourceTrack: assignment.track,
@@ -1116,7 +1215,7 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
   } else if (resolvedMode === "double") {
     score.piano = true;
     if (!score.instrumentName) score.instrumentName = "钢琴";
-    score.parts.push(makePart(
+    score.parts.push(writePart(
       bounds,
       "right",
       quantized[0].events,
@@ -1124,7 +1223,7 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
       undefined,
       options.preserveSourceRhythmSpelling,
     ));
-    score.parts.push(makePart(
+    score.parts.push(writePart(
       bounds,
       "left",
       quantized[1].events,
@@ -1133,7 +1232,7 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
       options.preserveSourceRhythmSpelling,
     ));
   } else {
-    score.parts.push(makePart(
+    score.parts.push(writePart(
       bounds,
       null,
       quantized[0].events,
@@ -1145,10 +1244,10 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
   normalizeOpeningPickup(score);
   applyMidiOrnaments(score, gestures);
   const tempoMarkCount = applyMidiTempoMarks(score, parsed, bounds);
-  if (analysis.tempoChangeCount > 0) {
+  if (parsed.tempos.length > 1) {
     warnings.push(tempoMarkCount > 0
       ? `已保留 ${tempoMarkCount} 个渐快、渐慢或稳定速度标记`
-      : `检测到 ${analysis.tempoChangeCount} 次速度变化，但没有形成可读的速度标记`);
+      : `检测到 ${parsed.tempos.length - 1} 次速度变化，但没有形成可读的速度标记`);
   }
   score.parseRepeatInf();
   rememberMidiSlashGestures(score, parsed, gestures);
@@ -1167,10 +1266,16 @@ export function midiToScore(parsed: ParsedMidi, options: MidiImportOptions): Mid
       tripletGroups: quantized.reduce((s, x) => s + x.tripletGroups, 0),
       graceGroups: gestures.grace.length,
       arpeggioGroups: gestures.arpeggio.length,
-      suspectedGraceCount: analysis.suspectedGraceCount,
+      suspectedGraceCount: durationStatistics(notes).suspectedGraceCount,
       simplifiedOverlaps: quantized.reduce((s, x) => s + x.simplifiedOverlaps, 0),
       ignoredEvents: parsed.ignoredEvents,
       warnings,
+      ...(options.preserveIndependentNoteEnds ? {
+        preserveIndependentNoteEnds: true,
+        sourceEndQuarter: parsed.endTick / parsed.ppq,
+        notationEndQuarter: bounds[bounds.length - 1]!.end,
+        trailingPaddingQuarter: bounds[bounds.length - 1]!.end - parsed.endTick / parsed.ppq,
+      } : {}),
     },
   };
 }

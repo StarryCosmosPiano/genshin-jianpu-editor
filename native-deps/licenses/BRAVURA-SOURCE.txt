@@ -1,0 +1,14 @@
+额外许可证来源
+==============================
+
+Bravura-OFL.txt
+官方来源：https://github.com/steinbergmedia/bravura/blob/master/LICENSE.txt
+下载地址：https://raw.githubusercontent.com/steinbergmedia/bravura/master/LICENSE.txt
+内容：Bravura 字体的完整 SIL Open Font License 1.1（含原版权声明）。
+对应资源：editor/public/redist/Bravura*、bravura_metadata.json，
+          qq-score-editor/public/redist/ 下对应字体和元数据。
+本次保留原二进制字体和元数据，只补齐许可证文本。
+
+Windows Node.js 的完整许可证和官方校验来源记录另存于成品 runtime/ 目录。
+安装的 JavaScript 依赖原许可位于成品 licenses/ 各依赖目录，
+版本及原始许可声明见 dependency-license-index.json。

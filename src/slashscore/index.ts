@@ -36,14 +36,18 @@ import {
   type NoteTimingEditData,
 } from "../score/note-timing";
 import { applyKeyChangeKeepingDegrees } from "../score/key-edit";
+import { isSlashTupletRatio, readTupletPrefix, slashFraction, tupletPrefix, tupletScale, type SlashTupletRatio } from "./tuplet-ratio";
 import { sliceBeatTupletEvents } from "./beat-sliced-tuplet";
 import { normalizeHeaderTypography, type HeaderTypography } from "../score/header-typography";
 import { projectSourceTimedRows } from "./add-slashes";
+import { createGridBinding, declaredOpeningFill, needsSharedGrid, readGridBinding, sharedGridDiagnostics, sharedGridDirective,
+  sharedGridRows, sharedGridScore, sharedGridSources, slashBoundaryDurations, usesSlashSharedGrid } from "./shared-grid";
+export { syncSlashSharedGrid, usesSlashSharedGrid } from "./shared-grid";
 
 export type SlashScoreKind = "keyboard" | "number";
-// A generated mixed binary/triplet cell may need one explicit 128th value.
+// A generated mixed-voice bracket can require a finer explicit time glyph.
 // MIDI import UI quantization choices still stop at 64.
-export type SlashDurationDivision = 4 | 8 | 16 | 32 | 64 | 128;
+export type SlashDurationDivision = 4 | 8 | 16 | 32 | 64 | 128 | 256;
 export type SlashGroupMode = "none" | "chord" | "subdivide" | "grace" | "arpeggio" | "triplet" | "trill";
 export type SlashDelimiterId = "brace" | "bracket" | "bar" | "angle" | "paren";
 /** Zero-width marker used by editable TXT scores to assign one pitch to a voice. */
@@ -113,6 +117,8 @@ export interface SlashOrdinaryTiming {
   offset: number;
   duration: number;
   rest: boolean;
+  /** A held ordinary chord is omitted from the printed attack queue. */
+  continuation?: boolean;
 }
 
 /**
@@ -163,20 +169,29 @@ export type NotationAnnotationData =
     measure: number;
     offset: number;
     scope: "voice" | "all";
+    /** Omitted for legacy 3:2 brackets. */
+    ratioNumerator?: number;
+    ratioDenominator?: number;
     /** Quarter-note offset of this voice's real 3:2 boundary. */
     end?: number;
+    /** Whole-chord release, relative to the starting measure; may cross barlines. */
+    sustainEnd?: number;
     /** Printed member values, in order, before the 3:2 compression. */
     members?: number[];
     /** Silent members may be omitted from a compact overlapping bracket. */
     memberRests?: boolean[];
     /** Printed members that continue the immediately preceding same-voice sound. */
     memberContinuations?: boolean[];
+    /** Legacy QQ endpoint; accepted on read. New exports use sustainEnd. */
+    tailEnd?: { measure: number; offset: number };
     /** Binary cell value restored when the bracket is deleted. */
     restoreUnit?: number;
     /** Ordinary parallel atoms in source order, outside the 3:2 timing grid. */
     ordinary?: SlashOrdinaryTiming[];
     /** The visible long group is distributed across per-beat containers. */
     beatSlices?: boolean;
+    /** First member of a single written group that spans multiple measures. */
+    origin?: { measure: number; offset: number; member: number };
   }
   | { type: "text"; part: number; measure: number; offset: number; text: string };
 
@@ -453,7 +468,7 @@ interface Directives {
 
 type SlashArpeggioGroup = Array<{ part: number; pitch: number }>;
 
-interface TimedEvent {
+interface TimedEvent extends SlashTupletRatio {
   start: number;
   end: number;
   pitches: number[];
@@ -504,7 +519,7 @@ interface PitchToken {
   next: number;
 }
 
-const DIVISIONS: SlashDurationDivision[] = [4, 8, 16, 32, 64, 128];
+const DIVISIONS: SlashDurationDivision[] = [4, 8, 16, 32, 64, 128, 256];
 const DEGREE_INTERVALS = [0, 2, 4, 5, 7, 9, 11];
 const KEYBOARD_ROWS = ["ZXCVBNM", "ASDFGHJ", "QWERTYU"] as const;
 const LINE_TAG_RE = /\[(?:line|end)\s*\d+\s*\]/gi;
@@ -582,12 +597,12 @@ interface SourceLineRecord {
   line: number;
   score: boolean;
   kind: SlashScoreKind | null;
-  sectionKind: SlashScoreKind | null;
+  owner: SlashScoreKind | null;
   ignoredTags: number;
 }
 
 function scoreLineKind(line: string): SlashScoreKind | null {
-  const withoutTags = line.replace(LINE_TAG_RE, "");
+  const withoutTags = line.replace(LINE_TAG_RE, "").replace(/@\d{1,2}:\d{1,2}/g, "");
   const keyboardCount = (withoutTags.match(/[A-Z]/g) ?? []).length;
   const numberCount = [...withoutTags.matchAll(/(?:[#♯b♭]?[+-]*)([1-7])(?!\d)/g)].length;
   if (keyboardCount === 0 && numberCount === 0) return null;
@@ -595,10 +610,21 @@ function scoreLineKind(line: string): SlashScoreKind | null {
   return keyboardCount > numberCount ? "keyboard" : "number";
 }
 
-function sourceLineRecords(text: string): SourceLineRecord[] {
+// Syntax, diagnostics and pitch mapping read the same immutable document during
+// a reload. Keep only its most recent line index, never a mutable Score/options.
+type RowClassification = Pick<SourceLineRecord, "text" | "score" | "kind" | "ignoredTags">;
+let lastSourceIndex: { text: string; records: readonly SourceLineRecord[];
+  classifications: Map<string, RowClassification>[] } | undefined;
+function sourceLineRecords(text: string): readonly SourceLineRecord[] {
+  if (lastSourceIndex?.text === text) return lastSourceIndex.records;
   const records: SourceLineRecord[] = [];
+  // A section header changes which silent rows are accepted. Cache both
+  // contexts separately and derive ownership and absolute offsets afresh.
+  const classifications = [new Map<string, RowClassification>(), new Map<string, RowClassification>()];
   let lineFrom = text.startsWith("\uFEFF") ? 1 : 0;
   let sectionKind: SlashScoreKind | null = null;
+  let previousKind: SlashScoreKind | null = null;
+  let firstKind: SlashScoreKind | null = null;
   let lineNumber = 1;
   while (lineFrom <= text.length) {
     let lineTo = lineFrom;
@@ -607,39 +633,36 @@ function sourceLineRecords(text: string): SourceLineRecord[] {
     const header = raw.trim();
     if (/^键盘谱$/i.test(header)) sectionKind = "keyboard";
     else if (/^数字谱$/i.test(header)) sectionKind = "number";
-    const stripped = stripLineTags(raw);
-    const score = looksLikeScoreLine(stripped.text, sectionKind !== null);
+    const section = sectionKind === null ? 0 : 1;
+    const rows = classifications[section];
+    let syntax = rows.get(raw) ?? lastSourceIndex?.classifications[section].get(raw);
+    if (!syntax) {
+      const stripped = stripLineTags(raw);
+      const score = looksLikeScoreLine(stripped.text, sectionKind !== null);
+      syntax = { text: stripped.text, score, kind: score ? scoreLineKind(stripped.text) : null, ignoredTags: stripped.count };
+    }
+    rows.set(raw, syntax);
+    const kind = syntax.kind;
+    if (kind) { previousKind = kind; firstKind ??= kind; }
     records.push({
       raw,
-      text: stripped.text,
+      ...syntax,
       from: lineFrom,
       to: lineTo,
       line: lineNumber,
-      score,
-      kind: score ? scoreLineKind(stripped.text) : null,
-      sectionKind,
-      ignoredTags: stripped.count,
+      owner: kind ?? sectionKind ?? previousKind,
     });
     if (lineTo >= text.length) break;
     lineFrom = lineTo + (text[lineTo] === "\r" && text[lineTo + 1] === "\n" ? 2 : 1);
     lineNumber++;
   }
+  // A leading run of unlabelled rests inherits the first pitched row.
+  if (firstKind) for (const record of records) {
+    if (record.kind) break;
+    record.owner ??= firstKind;
+  }
+  lastSourceIndex = { text, records, classifications };
   return records;
-}
-
-function scoreLineOwner(records: readonly SourceLineRecord[], index: number): SlashScoreKind | null {
-  const record = records[index];
-  if (record.kind) return record.kind;
-  if (record.sectionKind) return record.sectionKind;
-  for (let cursor = index - 1; cursor >= 0; cursor--) {
-    if (!records[cursor].score) continue;
-    if (records[cursor].kind) return records[cursor].kind;
-  }
-  for (let cursor = index + 1; cursor < records.length; cursor++) {
-    if (!records[cursor].score) continue;
-    if (records[cursor].kind) return records[cursor].kind;
-  }
-  return null;
 }
 
 function selectedScoreLine(
@@ -649,7 +672,7 @@ function selectedScoreLine(
 ): boolean {
   if (!records[index].score) return false;
   if (!kind) return true;
-  const owner = scoreLineOwner(records, index);
+  const owner = records[index].owner;
   return owner === null || owner === kind;
 }
 
@@ -661,11 +684,11 @@ export function hasSlashScoreLines(text: string, kind: SlashScoreKind): boolean 
 
 /** Original accepted rows, shared with live TXT syntax/metadata maintenance. */
 export function slashScoreSourceRows(text: string, kind: SlashScoreKind): Array<{
-  from: number; to: number; text: string;
+  from: number; to: number; text: string; line: number;
 }> {
   const records = sourceLineRecords(text);
   return records.filter((_record, index) => selectedScoreLine(records, index, kind))
-    .map((record) => ({ from: record.from, to: record.to, text: record.raw }));
+    .map((record) => ({ from: record.from, to: record.to, text: record.raw, line: record.line }));
 }
 
 /** Musical coordinate of a source container, including silent groups that
@@ -684,7 +707,7 @@ export function slashSourcePosition(text: string, position: number, options: Sla
     const match = /^\s*(\d{1,2})\s*\/\s*(2|4|8|16)\s*拍\s*[：:]\s*$/.exec(record.raw);
     if (match) meter = { beats: Number(match[1]), beatType: Number(match[2]) };
   }
-  const groupCount = groupsForMeter(meter as SlashMeterSuggestion);
+  const groupCount = groupsForMeter(meter);
   const groupLength = meter.beats * 4 / meter.beatType / groupCount;
   const whole = options.wholeMeasureGroups ?? slashGroupsUseWholeMeasures(
     rows.map((record) => record.text), options, groupLength, meter.beats * 4 / meter.beatType,
@@ -858,7 +881,7 @@ export function clearSlashDelimiters(
             const weight = atoms.reduce((sum, atom) => sum + atom.nominalDuration, 0);
             // Removing 3:2 restores the members' written values, derived
             // from the whole bracket's real budget rather than its weights.
-            if (weight > 1e-9) atoms.forEach((atom) => { atom.nominalDuration *= budget * 1.5 / weight; });
+            if (weight > 1e-9) atoms.forEach((atom) => { atom.nominalDuration *= budget / tupletScale(container.ratio) / weight; });
           }
         }
         // The source parser flattens subdivision members inside a tuplet.
@@ -904,7 +927,7 @@ export function clearSlashDelimiters(
                     removed++;
                   } else {
                     retainedOrnaments.push({ measure: measureIndex, offset: from
-                      + atoms.slice(0, atomIndex).reduce((sum, item) => sum + item.nominalDuration, 0) * 2 / 3 });
+                      + atoms.slice(0, atomIndex).reduce((sum, item) => sum + item.nominalDuration, 0) * tupletScale(container.ratio) });
                     token += chunk.slice(scan, inner.end);
                   }
                 } else token += rewrite(chunk.slice(scan, inner.end), line, measureIndex,
@@ -945,7 +968,7 @@ export function clearSlashDelimiters(
         }
         if (!atoms.length) throw new Error(`第 ${line} 行三连音没有可恢复的普通音符，请先整理括号内容。`);
         const ordinaryLength = atoms.reduce((sum, atom) => sum + atom.nominalDuration, 0);
-        const oldLength = ordinaryLength * 2 / 3;
+        const oldLength = ordinaryLength * tupletScale(container.ratio);
         if (isDisabled) {
           cleared.push({ measure: measureIndex, from, to: from + oldLength, groupEnd,
             mode: "triplet", delta: ordinaryLength - oldLength,
@@ -954,7 +977,7 @@ export function clearSlashDelimiters(
           restoredTriplet = true;
           removed++;
         } else {
-          result += container.spec.open + pieces.join(separator) + container.spec.close;
+          result += source.slice(index, container.bodyFrom) + pieces.join(separator) + container.spec.close;
           reencoded++;
         }
       } else {
@@ -967,7 +990,7 @@ export function clearSlashDelimiters(
             part: explicitTimedContainerVoice(rawBody) });
           result += body;
           removed++;
-        } else result += container.spec.open + body + container.spec.close;
+        } else result += source.slice(index, container.bodyFrom) + body + container.spec.close;
       }
       index = containerEnd;
     }
@@ -977,7 +1000,7 @@ export function clearSlashDelimiters(
     const meterMatch = /^\s*(\d{1,2})\s*\/\s*(2|4|8|16)\s*拍\s*[：:]\s*$/.exec(record.raw);
     if (meterMatch) meter = { beats: Number(meterMatch[1]), beatType: Number(meterMatch[2]) };
     if (!selectedScoreLine(records, recordIndex, current.kind)) return record.raw;
-    const groupCount = groupsForMeter({ ...meter } as SlashMeterSuggestion);
+    const groupCount = groupsForMeter(meter);
     const length = meter.beats * 4 / meter.beatType;
     const capacity = wholeMeasures ? length : length / groupCount;
     const comment = /\s\/\/|[;；]/.exec(record.raw);
@@ -1012,7 +1035,7 @@ export function clearSlashDelimiters(
     let moved = offset;
     for (const range of cleared.filter(item => item.mode === "triplet" && item.measure === measureIndex)) {
       if (offset >= range.to - 1e-8 && offset < range.groupEnd - 1e-8) moved += range.delta;
-      else if (offset >= range.from && offset < range.to) moved += (offset - range.from) / 2;
+      else if (offset >= range.from && offset < range.to) moved += (offset - range.from) * range.delta / (range.to - range.from);
     }
     return moved;
   };
@@ -1175,10 +1198,10 @@ function straySlashVoiceMarkerCount(text: string, kind?: SlashScoreKind): number
 function divisionFromText(value: string): SlashDurationDivision | null {
   const normalized = value.replace(/\s/g, "");
   const chinese: Array<[RegExp, SlashDurationDivision]> = [
-    [/一百二十八分/, 128], [/六十四分/, 64], [/三十二分/, 32], [/十六分/, 16], [/八分/, 8], [/四分/, 4],
+    [/二百五十六分/, 256], [/一百二十八分/, 128], [/六十四分/, 64], [/三十二分/, 32], [/十六分/, 16], [/八分/, 8], [/四分/, 4],
   ];
   for (const [pattern, division] of chinese) if (pattern.test(normalized)) return division;
-  const numeric = /(?:^|[^\d])(128|64|32|16|8|4)\s*分/.exec(value);
+  const numeric = /(?:^|[^\d])(256|128|64|32|16|8|4)\s*分/.exec(value);
   return numeric ? parseInt(numeric[1], 10) as SlashDurationDivision : null;
 }
 
@@ -1190,7 +1213,7 @@ function keyToFifths(name: string): number | null {
 
 function finiteOffset(value: unknown): number | null {
   const offset = Number(value);
-  return Number.isFinite(offset) && offset >= 0 ? Math.round(offset * 192) / 192 : null;
+  return Number.isFinite(offset) && offset >= 0 ? offset : null;
 }
 
 function validTempoUnit(value: unknown): value is TempoBeatUnit {
@@ -1312,19 +1335,27 @@ export function normalizeNotationAnnotations(value: unknown): NotationAnnotation
       const measure = Math.round(Number(record.measure));
       const offset = finiteOffset(record.offset);
       const end = finiteOffset(record.end);
+      const sustainEnd = finiteOffset(record.sustainEnd);
       const members = Array.isArray(record.members)
         ? record.members.flatMap((value) => {
           const duration = Number(value);
           return Number.isFinite(duration) && duration > 0
-            ? [Math.round(duration * 192) / 192]
+            ? [duration]
             : [];
         })
         : [];
+      if ((record.ratioNumerator !== undefined || record.ratioDenominator !== undefined)
+        && !isSlashTupletRatio(Number(record.ratioNumerator), Number(record.ratioDenominator))) return [];
       const restoreUnitValue = Number(record.restoreUnit);
       const restoreUnit = Number.isFinite(restoreUnitValue) && restoreUnitValue > 0
-        ? Math.round(restoreUnitValue * 192) / 192
+        ? restoreUnitValue
         : null;
       const scope = record.scope === "all" ? "all" : "voice";
+      const fragment = record.origin as Partial<{ measure: number; offset: number; member: number }> | null;
+      const origin = fragment && Number.isInteger(fragment.measure) && fragment.measure! >= 0
+        && fragment.measure! <= measure && typeof fragment.offset === "number" && finiteOffset(fragment.offset) !== null
+        && Number.isInteger(fragment.member) && fragment.member! >= 0
+        ? { measure: fragment.measure!, offset: fragment.offset, member: fragment.member! } : null;
       const memberRests = Array.isArray(record.memberRests)
         && record.memberRests.length === members.length
         && record.memberRests.every((value) => typeof value === "boolean")
@@ -1333,6 +1364,12 @@ export function normalizeNotationAnnotations(value: unknown): NotationAnnotation
         && record.memberContinuations.length === members.length
         && record.memberContinuations.every((value) => typeof value === "boolean")
         ? record.memberContinuations as boolean[] : undefined;
+      const tailRecord = record.tailEnd && typeof record.tailEnd === "object"
+        ? record.tailEnd as Record<string, unknown> : null;
+      const tailMeasure = Number(tailRecord?.measure);
+      const tailOffset = finiteOffset(tailRecord?.offset);
+      const tailEnd = Number.isInteger(tailMeasure) && tailMeasure > measure && tailOffset !== null
+        ? { measure: tailMeasure, offset: tailOffset } : undefined;
       const ordinary: SlashOrdinaryTiming[] = Array.isArray(record.ordinary)
         ? record.ordinary.flatMap((item) => {
           if (!item || typeof item !== "object") return [];
@@ -1342,7 +1379,8 @@ export function normalizeNotationAnnotations(value: unknown): NotationAnnotation
           const duration = finiteOffset(entry.duration);
           return Number.isInteger(part) && part >= 0 && part < MAX_SLASH_VOICES
             && offset !== null && duration !== null && duration > 0
-            ? [{ part, offset, duration, rest: entry.rest === true }]
+            ? [{ part, offset, duration, rest: entry.rest === true,
+              ...(entry.continuation === true && entry.rest !== true ? { continuation: true } : {}) }]
             : [];
         }) : [];
       return Number.isFinite(part) && part >= 0
@@ -1350,13 +1388,19 @@ export function normalizeNotationAnnotations(value: unknown): NotationAnnotation
         && Number.isFinite(measure) && measure >= 0 && offset !== null
         ? [{
           type, part, voice, measure, offset, scope,
+          ...(record.ratioNumerator !== undefined
+            ? { ratioNumerator: Number(record.ratioNumerator), ratioDenominator: Number(record.ratioDenominator) } : {}),
           ...(end !== null && end > offset ? { end } : {}),
+          ...(end !== null && end > offset && sustainEnd !== null && sustainEnd > end
+            ? { sustainEnd } : {}),
           ...(members.length > 0 ? { members } : {}),
           ...(memberRests ? { memberRests } : {}),
           ...(memberContinuations ? { memberContinuations } : {}),
+          ...(tailEnd ? { tailEnd } : {}),
           ...(restoreUnit !== null ? { restoreUnit } : {}),
           ...(ordinary.length > 0 ? { ordinary } : {}),
           ...(record.beatSlices === true ? { beatSlices: true } : {}),
+          ...(origin ? { origin } : {}),
         }]
         : [];
     }
@@ -1817,7 +1861,7 @@ function readDirectives(text: string): Directives {
 
 function detectKind(text: string, lines: SourceLines, directive: Directives): SlashScoreKind {
   if (directive.kind) return directive.kind;
-  const joined = lines.score.join("\n").replace(LINE_TAG_RE, "");
+  const joined = lines.score.join("\n").replace(LINE_TAG_RE, "").replace(/@\d+:\d+/g, "");
   const keyboardCount = (joined.match(/[A-Z]/g) ?? []).length;
   const numberCount = (joined.match(/[1-7]/g) ?? []).length;
   if (/键盘/i.test(text)) return "keyboard";
@@ -1828,7 +1872,8 @@ function detectKind(text: string, lines: SourceLines, directive: Directives): Sl
 function observedSymbols(lines: string[], kind?: SlashScoreKind): { symbols: string[]; spaces: boolean } {
   const found = new Set<string>();
   let spaces = false;
-  for (const line of lines) {
+  for (const row of lines) {
+    const line = row.replace(/@\d+:\d+ ?/g, "");
     const hasDurationMinus = kind === "keyboard" && line.split("/")
       .some(group => group.includes("-") && !/^\s*-\s*$/.test(group));
     for (const char of Array.from(line)) {
@@ -1901,6 +1946,7 @@ function slashDelimiterAt(
   index: number,
   options: SlashDelimiterModes,
 ): SlashDelimiterSpec | null {
+  if (index >= text.length || !"{[<(|".includes(text[index])) return null;
   // Files written before the single-bar spelling used `||A||`. Check the
   // legacy token first so the new one-character delimiter cannot consume its
   // first half as an empty container.
@@ -1914,7 +1960,7 @@ function slashContainerAt(
   text: string,
   index: number,
   options: SlashDelimiterModes,
-): { spec: SlashDelimiterSpec; bodyFrom: number; bodyTo: number; end: number } | null {
+): { spec: SlashDelimiterSpec; bodyFrom: number; bodyTo: number; end: number; ratio?: Required<SlashTupletRatio>; ratioError?: string } | null {
   const first = slashDelimiterAt(text, index, options);
   if (!first) return null;
   const stack: SlashDelimiterSpec[] = [first];
@@ -1925,7 +1971,11 @@ function slashContainerAt(
       stack.pop();
       const end = cursor + top.close.length;
       if (stack.length === 0) {
-        return { spec: first, bodyFrom: index + first.open.length, bodyTo: cursor, end };
+        const from = index + first.open.length;
+        const prefix = first.mode === "triplet" ? readTupletPrefix(text, from) : null;
+        return { spec: first, bodyFrom: prefix?.end ?? from, bodyTo: cursor, end,
+          ...(prefix && !prefix.error ? { ratio: { ratioNumerator: prefix.ratioNumerator, ratioDenominator: prefix.ratioDenominator } } : {}),
+          ...(prefix?.error ? { ratioError: prefix.error } : {}) };
       }
       cursor = end;
       continue;
@@ -2232,7 +2282,7 @@ function segmentMarkerDuration(
       // group is only the ornament spelling and the following ordinary mark
       // supplies its one-cell duration.  Count the wrapper as zero here, but
       // retain the legacy implicit-cell behavior for old `<[ABA]>N` text.
-      const directMordentShape = mode === "triplet"
+      const directMordentShape = mode === "triplet" && !container.ratio
         && (() => {
           const pitches = content.split(SLASH_VOICE_SEPARATOR).join("")
             .match(/[A-Z1-7]/g) ?? [];
@@ -2283,7 +2333,7 @@ function segmentMarkerDuration(
         // describe relative weights, not additional ordinary note values.
         containerDuration = noteUnit > 0 && atomCount > 0
           ? noteUnit
-          : (nominal > 1e-8 ? nominal : atomCount * braceUnit) * 2 / 3;
+          : (nominal > 1e-8 ? nominal : atomCount * braceUnit) * tupletScale(container.ratio);
       } else if (mode === "subdivide") {
         // An angle container around a triplet (`<[...]>`) has two nested
         // timing transforms: the inner 3:2 group occupies 2/3 of its
@@ -2322,7 +2372,7 @@ function segmentMarkerDuration(
       const parallelVoice = (mode === "triplet" || mode === "subdivide")
         ? explicitTimedContainerVoice(content)
         : null;
-      const isParallel = inferredVoiceCount > 1 && parallelVoice !== null && !sequentialTuplets;
+      const isParallel = !container.ratio && inferredVoiceCount > 1 && parallelVoice !== null && !sequentialTuplets;
       let containerEnd = container.end;
       const metadataTiming = extraModes.annotations?.some((annotation) => annotation.type === "triplet"
         && annotation.end !== undefined && (annotation.members?.length ?? 0) > 0
@@ -2460,7 +2510,7 @@ function splitGroups(line: string): string[] {
   return groups;
 }
 
-function groupsForMeter(meter: SlashMeterSuggestion): number {
+function groupsForMeter(meter: Pick<SlashMeterSuggestion, "beats" | "beatType">): number {
   // `/` separates beat groups. Compound meters group three eighth notes into
   // one dotted-quarter beat; simple meters use one group per written beat.
   // Do not derive this count from how many duration marks happen to follow a
@@ -2875,6 +2925,8 @@ function pitchAt(text: string, at: number, options: SlashScoreOptions): PitchTok
 export function slashPitchShape(text: string, options: SlashScoreOptions): string {
   let shape = "";
   for (let index = 0; index < text.length;) {
+    const prefix = readTupletPrefix(text, index);
+    if (prefix) { shape += text.slice(index, prefix.end); index = prefix.end; continue; }
     const pitch = pitchAt(text, index, options);
     if (pitch) { shape += "N"; index = pitch.next; }
     else { shape += text[index]; index++; }
@@ -3068,6 +3120,7 @@ function startsBetweenCompactBaseCells(value: number, baseUnit: number): boolean
  */
 export function slashPitchSources(text: string, baseOptions: SlashScoreOptions): SlashPitchSource[] {
   const options = optionsWithDirectives(text, baseOptions);
+  if (usesSlashSharedGrid(text)) return sharedGridSources(text, options);
   if (options.sourceTimedRows) {
     const projected = projectSourceTimedRows(text, options);
     return mapProjectedSources(slashPitchSources(projected.text, projected.options), projected.sourceOffsets);
@@ -3198,7 +3251,7 @@ export function slashPitchSources(text: string, baseOptions: SlashScoreOptions):
           const mordentMetadata = options.annotations?.find((annotation): annotation is Extract<NotationAnnotationData, { type: "ornament" }> =>
             annotation.type === "ornament"
             && (annotation.kind === "upper-mordent" || annotation.kind === "lower-mordent"));
-          const semanticMordent = mordentMetadata && rhythmicMode === "triplet"
+          const semanticMordent = !container.ratio && mordentMetadata && rhythmicMode === "triplet"
             && (mode === "triplet"
               ? directMordentBody(raw.slice(container.bodyFrom, container.bodyTo), options, mordentMetadata.part)
               : nestedMordentBody(raw.slice(container.bodyFrom, container.bodyTo), options, mordentMetadata.part));
@@ -3258,6 +3311,11 @@ export function slashPitchSources(text: string, baseOptions: SlashScoreOptions):
                 continue;
               }
               const atomContainer = slashContainerAt(raw, cursor, options);
+              if (atomContainer && atomContainer.end <= atomTo && atomContainer.spec.mode === "grace") {
+                appendRange(atomContainer.bodyFrom, atomContainer.bodyTo, pendingRolledEvent ?? eventIndex, true, rhythmicMode === "triplet");
+                cursor = atomContainer.end;
+                continue;
+              }
               if (atomContainer && atomContainer.end <= atomTo && atomContainer.spec.mode === "arpeggio") {
                 const shared: number = mergeableTimedEvent ?? pendingRolledEvent ?? eventIndex;
                 appendRange(atomContainer.bodyFrom, atomContainer.bodyTo, shared, false, rhythmicMode === "triplet");
@@ -4231,7 +4289,7 @@ function parseGroup(
       // semantic ornament around one attack.  Do not let the three helper
       // pitches enter the rhythmic stream: they are rendered by the score's
       // ornament glyph and the source notation is retained in metadata.
-      const semanticOrnament = (mode === "triplet" || mode === "subdivide")
+      const semanticOrnament = !container.ratio && (mode === "triplet" || mode === "subdivide")
         ? options.annotations?.find((annotation): annotation is Extract<NotationAnnotationData, { type: "ornament" }> =>
           annotation.type === "ornament"
           && annotation.measure === measureIndex
@@ -4367,14 +4425,23 @@ function parseGroup(
             NotationAnnotationData,
             { type: "triplet" }
           > => annotation.type === "triplet"
-            && annotation.scope === "voice"
+            && (annotation.scope === "voice" || annotation.beatSlices === true)
             && annotation.measure === measureIndex
             && annotation.end !== undefined
             && (annotation.members?.length ?? 0) > 0)
           : [];
-        const sliced = allScopedTuplets.filter((annotation) => annotation.beatSlices
+        const sliceCandidates = allScopedTuplets.filter(annotation => annotation.beatSlices
           && annotation.offset < groupOffset + targetDuration - 1e-8
-          && annotation.end! > containerLocalStart + 1e-8);
+          && annotation.end! > containerLocalStart + 1e-8).sort((a, b) => a.offset - b.offset);
+        const sliced: typeof sliceCandidates = [];
+        let sliceEnd = containerLocalStart;
+        for (const annotation of sliceCandidates) {
+          if (annotation.offset > sliceEnd + 1e-8) break;
+          if (sliced.length && Math.abs(annotation.offset - sliceEnd) < 1e-8
+            && Math.abs(sliceEnd / targetDuration - Math.round(sliceEnd / targetDuration)) < 1e-8) break;
+          sliced.push(annotation);
+          sliceEnd = Math.max(sliceEnd, annotation.end!);
+        }
         if (sliced.length > 0) {
           const restored = sliceBeatTupletEvents({
             atoms,
@@ -4444,7 +4511,7 @@ function parseGroup(
           const ordinaryByVoice = new Map<number, SlashOrdinaryTiming[]>();
           for (const annotation of scopedTuplets) {
             for (const item of annotation.ordinary ?? []) {
-              if (item.offset < containerLocalStart - 1 / 192) continue;
+              if (item.continuation || item.offset < containerLocalStart - 1 / 192) continue;
               const list = ordinaryByVoice.get(item.part) ?? [];
               if (!list.some((other) => Math.abs(other.offset - item.offset) < 1 / 192)) list.push(item);
               ordinaryByVoice.set(item.part, list);
@@ -4494,12 +4561,12 @@ function parseGroup(
                 for (const annotation of scopedTuplets.filter((item) => item.part === voice)) {
                   let memberIndex = memberIndexes.get(annotation) ?? 0;
                   let memberStart = annotation.offset - groupOffset + annotation.members!
-                    .slice(0, memberIndex).reduce((sum, value) => sum + value * 2 / 3, 0);
+                    .slice(0, memberIndex).reduce((sum, value) => sum + value * tupletScale(annotation), 0);
                   while (memberIndex < annotation.members!.length
                     && annotation.memberRests?.[memberIndex]
-                    && memberStart + annotation.members![memberIndex]! * 2 / 3
+                    && memberStart + annotation.members![memberIndex]! * tupletScale(annotation)
                       <= (voiceCursors[voice] ?? cursor) + 1e-8) {
-                    const finish = memberStart + annotation.members![memberIndex]! * 2 / 3;
+                    const finish = memberStart + annotation.members![memberIndex]! * tupletScale(annotation);
                     const event: TimedEvent = {
                       start: absoluteStart + memberStart, end: absoluteStart + finish,
                       pitches: [], restVoiceIndexes: [voice], voiceIndex: voice,
@@ -4525,7 +4592,7 @@ function parseGroup(
               const pendingStart = pendingTuplet
                 ? pendingTuplet.offset + pendingTuplet.members!
                   .slice(0, memberIndexes.get(pendingTuplet) ?? 0)
-                  .reduce((sum, value) => sum + value * 2 / 3, 0)
+                  .reduce((sum, value) => sum + value * tupletScale(pendingTuplet), 0)
                 : Infinity;
               // A shared bracket may omit an ordinary zero before its next
               // visible pitch. Do not let that queued rest block the pitched
@@ -4571,11 +4638,11 @@ function parseGroup(
               const memberIndex = annotation ? memberIndexes.get(annotation) ?? 0 : -1;
               const printed = annotation?.members?.[memberIndex]
                 ?? (atom.explicitDuration ? atom.nominalDuration : minimumUnit);
-              const duration = ordinary?.duration ?? (annotation ? printed * 2 / 3 : printed);
+              const duration = ordinary?.duration ?? (annotation ? printed * tupletScale(annotation) : printed);
               const start = ordinary ? ordinary.offset - groupOffset
                 : annotation
                   ? annotation.offset - groupOffset
-                    + annotation.members!.slice(0, memberIndex).reduce((sum, value) => sum + value * 2 / 3, 0)
+                    + annotation.members!.slice(0, memberIndex).reduce((sum, value) => sum + value * tupletScale(annotation), 0)
                   : voiceCursors[voice] ?? aligned;
               // A voice's ordinary clock can extend beyond this printed
               // bracket. The container only bounds the shared TXT ruler; the
@@ -4595,6 +4662,8 @@ function parseGroup(
                 metadataVoice: true,
               };
               if (annotation) {
+                event.ratioNumerator = annotation.ratioNumerator;
+                event.ratioDenominator = annotation.ratioDenominator;
                 event.tripletGroup = `${sourceGroupKey}:triplet:${index}:v${voice}:${annotation.offset}`;
                 event.tripletIndex = memberIndex;
                 event.tripletEnd = absoluteStart + finish;
@@ -4645,12 +4714,12 @@ function parseGroup(
             const voice = clamp(annotation.part, 0, options.voiceCount - 1);
             let memberIndex = memberIndexes.get(annotation) ?? 0;
             let start = annotation.offset - groupOffset + annotation.members!
-              .slice(0, memberIndex).reduce((sum, value) => sum + value * 2 / 3, 0);
+              .slice(0, memberIndex).reduce((sum, value) => sum + value * tupletScale(annotation), 0);
             const annotationEnd = Math.min(containerLimit, annotation.end! - groupOffset);
             while (memberIndex < (annotation.members?.length ?? 0)
               && start < annotationEnd - 1e-9) {
               const printed = annotation.members![memberIndex]!;
-              const finish = Math.min(annotationEnd, start + printed * 2 / 3);
+              const finish = Math.min(annotationEnd, start + printed * tupletScale(annotation));
               if (finish <= start + 1e-9) break;
               const event: TimedEvent = {
                 start: absoluteStart + start,
@@ -4707,7 +4776,7 @@ function parseGroup(
           // second time (which turned 32nd-triplet members into 64ths).
           ? (nestedHasExplicitDuration ? 1 / 3 : 2 / 3)
           : rhythmicMode === "triplet"
-            ? 2 / 3
+            ? tupletScale(container.ratio)
             : rhythmicMode === "subdivide" ? 1 / 2 : 1;
         const tripletGroup = rhythmicMode === "triplet"
           ? `${sourceGroupKey}:triplet:${index}`
@@ -4719,7 +4788,7 @@ function parseGroup(
         const explicitVoice = (rhythmicMode === "triplet" || rhythmicMode === "subdivide")
           ? explicitTimedContainerVoice(outerBody)
           : null;
-        const parallelVoice = options.voiceCount > 1 ? explicitVoice : null;
+        const parallelVoice = !container.ratio && options.voiceCount > 1 ? explicitVoice : null;
         clearParallelTupletSilence(parallelVoice);
         if (leadingTripletDuration > 1e-9) {
           const finish = Math.min(targetDuration, cursor + leadingTripletDuration * factor);
@@ -4733,6 +4802,18 @@ function parseGroup(
               sourceGroupEnd: absoluteStart + targetDuration,
               writtenDurations: [finish - cursor],
             };
+            // Leading markers inside the bracket still use its 3:2 ruler.
+            // Keeping them as an ordinary binary tail makes a 1/3-beat hold
+            // unspellable in JPW and shortens the saved measure by 1/192.
+            if (tripletGroup !== undefined) {
+              Object.assign(continuation, container.ratio);
+              continuation.tripletGroup = tripletGroup;
+              continuation.tripletIndex = -1;
+              continuation.tripletEnd = absoluteStart + finish;
+              continuation.tripletScope = parallelVoice === null ? "all" : "voice";
+              continuation.tripletBeatRuler = completeTripletBeat;
+              continuation.tripletSpelling = true;
+            }
             events.push(continuation);
             lastEvent = continuation;
           }
@@ -4742,7 +4823,7 @@ function parseGroup(
         let tripletIndex = 0;
         for (const atom of atoms) {
           const duration = storedTuplet?.members?.length === atoms.length
-            ? storedTuplet.members[tripletIndex]! * 2 / 3
+            ? storedTuplet.members[tripletIndex]! * tupletScale(storedTuplet)
             : atom.nominalDuration * factor;
           const start = parallelVoice === null ? cursor : rhythmicCursor;
           const finish = parallelVoice === null
@@ -4762,6 +4843,7 @@ function parseGroup(
             };
             if (parallelVoice !== null) event.voiceIndex = parallelVoice;
             if (tripletGroup !== undefined) {
+              Object.assign(event, container.ratio);
               event.tripletGroup = tripletGroup;
               event.tripletIndex = tripletIndex;
               event.tripletEnd = absoluteStart + finish;
@@ -4973,6 +5055,7 @@ export function slashScoreDiagnostics(
   baseOptions: SlashScoreOptions,
 ): SlashScoreDiagnostic[] {
   const options = optionsWithDirectives(text, baseOptions);
+  if (usesSlashSharedGrid(text)) return sharedGridDiagnostics(text, options);
   if (options.sourceTimedRows) {
     const projected = projectSourceTimedRows(text, options);
     return mapProjectedDiagnostics(slashScoreDiagnostics(projected.text, projected.options), projected.sourceOffsets, text);
@@ -5007,6 +5090,11 @@ export function slashScoreDiagnostics(
       for (let cursor = from; cursor < to;) {
         const container = slashContainerAt(record.text, cursor, options);
         if (container && container.end <= to) {
+          if (container.ratioError) delimiterDiagnostics.push({
+            severity: "error", line: record.line, from: record.from + cursor,
+            to: record.from + container.bodyFrom, measureIndices: [selectedIndex],
+            beatLocations: [], message: container.ratioError,
+          });
           if (container.spec.mode === "none") {
             delimiterDiagnostics.push({
               severity: "error",
@@ -5043,27 +5131,14 @@ export function slashScoreDiagnostics(
     scan(0, record.text.length);
   });
 
-  const inferred = inferSlashMeter(
-    text,
-    options.symbolDurations,
-    options.spaceDivision,
-    options.braceMode,
-    options.noteDivision,
-    options.bracketMode ?? "triplet",
-    options.kind,
-    options,
-  );
   const mappings = effectiveMappings(options);
   const diagnostics: SlashScoreDiagnostic[] = [...delimiterDiagnostics];
+  const { omittedLeading, finalLength } = slashBoundaryDurations(text, options);
   let nextMeasure = 0;
 
   selected.forEach(({ record, meter }, recordIndex) => {
     const measureLength = meter.beats * 4 / meter.beatType;
-    const expectedGroups = groupsForMeter({
-      ...inferred,
-      beats: meter.beats,
-      beatType: meter.beatType,
-    });
+    const expectedGroups = groupsForMeter(meter);
     const groupDuration = measureLength / Math.max(1, expectedGroups);
     const wholeMeasureGroups = options.wholeMeasureGroups ?? slashGroupsUseWholeMeasures(
       [record.text],
@@ -5095,7 +5170,10 @@ export function slashScoreDiagnostics(
       if (continuous) return Math.floor(groupIndex / expectedGroups);
       return nextMeasure;
     };
-    const targetForGroup = wholeMeasureGroups ? measureLength : groupDuration;
+    const nominalGroup = wholeMeasureGroups ? measureLength : groupDuration;
+    const finalMeasure = measureForGroup(groups.length - 1);
+    const shortTail = recordIndex === selected.length - 1 && finalLength !== undefined && finalLength < measureLength - 1e-8
+      ? finalLength : undefined;
     const addErrorLocation = (
       measureIndex: number,
       beatIndex: number | null,
@@ -5124,6 +5202,14 @@ export function slashScoreDiagnostics(
       const measureIndex = measureForGroup(groupIndex);
       const beatIndex = beatForGroup(groupIndex);
       const groupOffset = beatIndex === null ? 0 : beatIndex * groupDuration;
+      const inShortTail = shortTail !== undefined && measureIndex === finalMeasure;
+      const targetForGroup = inShortTail ? Math.min(nominalGroup, shortTail - groupOffset) : nominalGroup;
+      if (targetForGroup <= 1e-8) {
+        errorMeasures.add(measureIndex);
+        addErrorLocation(measureIndex, beatIndex);
+        errors.push(`第 ${groupIndex + 1} 拍超出声明的末小节时长`);
+        return;
+      }
       const semanticMordentInGroup = options.annotations?.some((annotation) =>
         annotation.type === "ornament"
         && (annotation.kind === "upper-mordent" || annotation.kind === "lower-mordent")
@@ -5162,7 +5248,9 @@ export function slashScoreDiagnostics(
         const clusters: Array<{ start: number; end: number; sliced: boolean }> = [];
         for (const annotation of metadataTuplets) {
           const previous = clusters[clusters.length - 1];
-          if (previous && annotation.offset < previous.end - 1e-8) {
+          if (previous && (annotation.offset < previous.end - 1e-8
+            || previous.sliced && annotation.beatSlices && Math.abs(annotation.offset - previous.end) < 1e-8
+              && Math.abs(previous.end / nominalGroup - Math.round(previous.end / nominalGroup)) > 1e-8)) {
             previous.end = Math.max(previous.end, annotation.end!);
             previous.sliced ||= annotation.beatSlices === true;
           } else {
@@ -5235,6 +5323,12 @@ export function slashScoreDiagnostics(
         duration = targetForGroup;
       }
 
+      if (omittedLeading > 0 && recordIndex === 0 && groupIndex === 0) {
+        const first = Array.from(group).find(char => !/\s/.test(char) || mappings[char]);
+        if (first && first !== "0" && !mappings[first] && groupHasContent(group, options)) {
+          duration += declaredOpeningFill(omittedLeading, nominalGroup, targetForGroup - duration);
+        }
+      }
       if (duration > targetForGroup + 1e-8) {
         errorMeasures.add(measureIndex);
         addErrorLocation(measureIndex, beatForGroup(groupIndex));
@@ -5245,7 +5339,7 @@ export function slashScoreDiagnostics(
         return;
       }
       if (duration >= targetForGroup - 1e-8) return;
-      if (openingPickup && measureIndex === 0) return;
+      if (openingPickup && measureIndex === 0 && !inShortTail && omittedLeading === 0) return;
       const liveFinalGroup = !closed && groupIndex === groups.length - 1;
       if (liveFinalGroup) {
         incompleteMeasures.add(measureIndex);
@@ -5261,8 +5355,9 @@ export function slashScoreDiagnostics(
 
     if (!wholeMeasureGroups) {
       const remainder = continuous ? groups.length % expectedGroups : groups.length;
-      const structurallyShort = remainder > 0 && remainder < expectedGroups;
-      if (structurallyShort && !openingPickup) {
+      const requiredGroups = shortTail === undefined ? expectedGroups : Math.ceil(shortTail / groupDuration - 1e-8);
+      const structurallyShort = remainder > 0 && remainder < requiredGroups;
+      if (structurallyShort && (!openingPickup || shortTail !== undefined)) {
         const measureIndex = continuous
           ? Math.floor(groups.length / expectedGroups)
           : nextMeasure;
@@ -5270,10 +5365,10 @@ export function slashScoreDiagnostics(
           incompleteMeasures.add(measureIndex);
         } else {
           errorMeasures.add(measureIndex);
-          for (let beat = remainder; beat < expectedGroups; beat++) {
+          for (let beat = remainder; beat < requiredGroups; beat++) {
             addErrorLocation(measureIndex, beat);
           }
-          errors.push(`小节只有 ${remainder}/${expectedGroups} 个拍组`);
+          errors.push(`小节只有 ${remainder}/${requiredGroups} 个拍组`);
         }
       }
       if (!continuous && groups.length > expectedGroups) {
@@ -5383,14 +5478,47 @@ function splitTimedEventsByVoice(
       authoritativeTupletPitches.set(voice, queue);
     }
   });
+  for (const queue of authoritativeTupletPitches.values()) queue.reverse();
+  // Most source columns already match the cursor. For mixed tuplets and
+  // legacy out-of-order columns, index the remaining events on first miss.
+  // Each bucket preserves onset order and the multiplicity of equal pitches.
+  let candidates: Map<string, { indices: number[]; first: number }> | undefined;
+  const pitchKey = (pitches: readonly number[]) => [...pitches].sort((a, b) => a - b).join(",");
+  const matchingEvent = (pitches: readonly number[], from: number): number => {
+    const event = events[from];
+    if (event && !consumed.has(from) && !event.continuationOf && event.pitches.length === pitches.length
+      && containsPitchMultiplicity(event.pitches, pitches)) return from;
+    if (!candidates) {
+      candidates = new Map();
+      for (const [index, candidate] of events.entries()) {
+        if (consumed.has(index) || candidate.continuationOf) continue;
+        const key = pitchKey(candidate.pitches);
+        const bucket = candidates.get(key);
+        if (bucket) bucket.indices.push(index);
+        else candidates.set(key, { indices: [index], first: 0 });
+      }
+    }
+    const bucket = candidates.get(pitchKey(pitches));
+    if (!bucket) return -1;
+    const { indices } = bucket;
+    while (bucket.first < indices.length && consumed.has(indices[bucket.first])) bucket.first++;
+    let lo = bucket.first, hi = indices.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (indices[mid] < from) lo = mid + 1;
+      else hi = mid;
+    }
+    // 'from' is either the increasing cursor (past every consumed match)
+    // or zero (the bucket's first unused entry).
+    return indices[lo] ?? -1;
+  };
   let cursor = 0;
   for (const sources of sourceGroups.values()) {
     let main = sources.filter((source) => !source.grace);
-    const completePitches = main.map((source) => source.pitch).sort((a, b) => a - b);
-    const nextCommonEvent = events.findIndex((event, index) => index >= cursor
-      && !consumed.has(index) && !event.continuationOf
-      && event.pitches.length === completePitches.length
-      && containsPitchMultiplicity(event.pitches, completePitches));
+    let nextCommonEvent = -1;
+    if (authoritativeTupletPitches.size) {
+      nextCommonEvent = matchingEvent(main.map(source => source.pitch), cursor);
+    }
     let consumedOwnedThrough = cursor - 1;
     // The pre-pass above has already materialized each explicitly owned
     // default-voice Tuplet event. Remove exactly those source pitches before
@@ -5400,7 +5528,7 @@ function splitTimedEventsByVoice(
     // Match per voice and by pitch multiset so a mixed visible atom can still
     // leave its non-Tuplet voice (for example G in `(V⁣G)`) to be processed.
     for (const [voice, queue] of authoritativeTupletPitches) {
-      const pending = queue[0];
+      const pending = queue[queue.length - 1];
       if (!pending) continue;
       // An identical pitch in an earlier shared Tuplet belongs to that
       // actual source column, not to a later metadata-owned member. Keep the
@@ -5420,29 +5548,20 @@ function splitTimedEventsByVoice(
         remaining.splice(pitchIndex, 1);
         return false;
       });
-      queue.shift();
+      const clone = splitBySource.get(events[pending.eventIndex]!)?.get(voice);
+      const grace = sources.filter(source => source.grace && source.voiceIndex === voice + 1);
+      if (clone && grace.length) clone.gracePitches = grace.map(source => [source.pitch]);
+      queue.pop();
+      if (queue.length === 0) authoritativeTupletPitches.delete(voice);
       consumedOwnedThrough = Math.max(consumedOwnedThrough, pending.eventIndex);
     }
     if (main.length === 0) {
       cursor = Math.max(cursor, consumedOwnedThrough + 1);
       continue;
     }
-    const expected = main.map((source) => source.pitch).sort((a, b) => a - b);
-    let matched = -1;
-    for (let index = cursor; index < events.length; index++) {
-      if (consumed.has(index) || events[index].continuationOf) continue;
-      const actual = [...events[index].pitches].sort((a, b) => a - b);
-      if (actual.length === expected.length && containsPitchMultiplicity(actual, expected)) {
-        matched = index;
-        break;
-      }
-    }
-    if (matched < 0) {
-      matched = events.findIndex((event, index) =>
-        !consumed.has(index) && !event.continuationOf
-        && event.pitches.length === expected.length
-        && containsPitchMultiplicity(event.pitches, expected));
-    }
+    const expected = main.map((source) => source.pitch);
+    let matched = matchingEvent(expected, cursor);
+    if (matched < 0) matched = matchingEvent(expected, 0);
     if (matched < 0) continue;
     consumed.add(matched);
     cursor = Math.max(cursor, matched + 1, consumedOwnedThrough + 1);
@@ -5614,7 +5733,7 @@ function metricalContinuationStarts(
 
 type SlashMeasureMeter = { beats: number; beatType: 2 | 4 | 8 | 16 };
 
-interface SharedTripletRegion {
+interface SharedTripletRegion extends SlashTupletRatio {
   key: string;
   start: number;
   end: number;
@@ -5627,6 +5746,7 @@ function sharedTripletRegions(events: readonly TimedEvent[]): SharedTripletRegio
       || event.continuationOf && !event.tripletSpelling) continue;
     const region = regions.get(event.tripletGroup) ?? {
       key: event.tripletGroup, start: event.start, end: event.tripletEnd ?? event.end,
+      ratioNumerator: event.ratioNumerator, ratioDenominator: event.ratioDenominator,
     };
     region.start = Math.min(region.start, event.start);
     region.end = Math.max(region.end, event.tripletEnd ?? event.end);
@@ -5711,8 +5831,8 @@ function metricalContinuationStartsWithTuplets(
   const fractional = regions.flatMap((region) => {
     const from = Math.max(start, region.start), to = Math.min(end, region.end);
     return to > from + 1e-8 && !isBinaryWrittenDuration(to - from)
-      && isBinaryWrittenDuration((to - from) * 1.5)
-      ? [{ from, to }] : [];
+      && isBinaryWrittenDuration((to - from) / tupletScale(region))
+      ? [{ from, to, scale: tupletScale(region) }] : [];
   });
   if (fractional.length === 0) {
     return metricalContinuationStartsByMeasure(start, end, options, measureStarts, measureMeters);
@@ -5723,21 +5843,22 @@ function metricalContinuationStartsWithTuplets(
   for (let index = 0; index + 1 < boundaries.length; index++) {
     const from = boundaries[index]!, to = boundaries[index + 1]!;
     if (from > start + 1e-8) result.push(from);
-    if (!fractional.some((range) => from >= range.from - 1e-8 && to <= range.to + 1e-8)) {
+    const range = fractional.find(range => from >= range.from - 1e-8 && to <= range.to + 1e-8);
+    if (!range) {
       result.push(...metricalContinuationStartsByMeasure(from, to, options, measureStarts, measureMeters));
       continue;
     }
-    let remaining = (to - from) * 1.5, cursor = from;
+    let remaining = (to - from) / range.scale, cursor = from;
     const values = [...METRICAL_DURATION_VALUES.map((item) => item.value), 3 / 64, 1 / 32];
     for (const value of values) {
       while (remaining >= value - 1e-8) {
         remaining -= value;
-        cursor += value * 2 / 3;
+        cursor += value * range.scale;
         if (cursor < to - 1e-8) result.push(cursor);
       }
     }
   }
-  return [...new Set(result.map((value) => Math.round(value * 192) / 192))]
+  return [...new Set(result.map(value => slashFraction(value).toFloat()))]
     .filter((value) => value > start + 1e-8 && value < end - 1e-8)
     .sort((left, right) => left - right);
 }
@@ -5784,7 +5905,7 @@ function adoptSharedTripletSpelling(events: TimedEvent[], regions: readonly Shar
         }
         continue;
       }
-      if (!spans.every((span) => span > 1e-8 && isBinaryWrittenDuration(span * 1.5))) continue;
+      if (!spans.every((span) => span > 1e-8 && isBinaryWrittenDuration(span / tupletScale(region)))) continue;
       if (!members.some((event, index) => event.tripletGroup !== region.key
         || Math.abs((event.tripletEnd ?? event.end) - (event.start + spans[index]!)) > 1e-8)) continue;
       if (members.some((event, index) => index + 1 < members.length
@@ -5792,6 +5913,8 @@ function adoptSharedTripletSpelling(events: TimedEvent[], regions: readonly Shar
       const key = `${region.key}:spelling:v${voice}`;
       members.forEach((event, index) => {
         event.tripletGroup = key;
+        event.ratioNumerator = region.ratioNumerator;
+        event.ratioDenominator = region.ratioDenominator;
         event.tripletIndex = index;
         event.tripletEnd = event.start + spans[index]!;
         event.tripletScope = "all";
@@ -5806,6 +5929,37 @@ function restoreAnnotatedTripletContinuations(
   options: SlashScoreOptions,
   measureStarts: readonly number[],
 ): void {
+  // A beat-sliced bracket replaces the shared ruler's last event. A hold
+  // crossing the next bar then appears there as silence. Restore its actual
+  // endpoint before MIDI conversion splits it into tied bar-local chords.
+  for (const annotation of options.annotations ?? []) {
+    if (annotation.type !== "triplet" || !annotation.tailEnd || !annotation.members?.length) continue;
+    const base = measureStarts[annotation.measure];
+    const tailBase = measureStarts[annotation.tailEnd.measure];
+    if (base === undefined || tailBase === undefined) continue;
+    const lastStart = base + annotation.offset
+      + annotation.members.slice(0, -1).reduce((sum, value) => sum + value * tupletScale(annotation), 0);
+    const last = events.find(event => event.voiceIndex === annotation.part
+      && event.pitches.length > 0 && Math.abs(event.start - lastStart) < 1e-8);
+    const end = tailBase + annotation.tailEnd.offset;
+    if (!last || end <= last.end + 1e-8) continue;
+    // Stale metadata must never consume a subsequent real attack, even if
+    // its pitch happens to equal this final tuplet member.
+    if (events.some(event => event !== last && event.voiceIndex === annotation.part
+      && event.pitches.length > 0 && !event.continuationOf
+      && event.start >= last.end - 1e-8 && event.start < end - 1e-8)) continue;
+    const oldEnd = last.end;
+    events.push({ start: oldEnd, end, pitches: [...last.pitches], voiceIndex: annotation.part,
+      metadataVoice: true, continuationOf: last, syntheticContinuation: true,
+      tripletSpelling: true, writtenDurations: [end - oldEnd] });
+    for (let index = events.length - 1; index >= 0; index--) {
+      const rest = events[index]!;
+      if (rest.voiceIndex !== annotation.part || rest.pitches.length > 0
+        || rest.start < oldEnd - 1e-8 || rest.start >= end - 1e-8) continue;
+      if (rest.end <= end + 1e-8) events.splice(index, 1);
+      else { rest.start = end; rest.writtenDurations = [rest.end - end]; }
+    }
+  }
   for (const annotation of options.annotations ?? []) {
     if (annotation.type !== "triplet" || !annotation.members
       || !annotation.memberContinuations?.some(Boolean)) continue;
@@ -5818,6 +5972,15 @@ function restoreAnnotatedTripletContinuations(
         const previous = events.filter((candidate) => candidate.voiceIndex === annotation.part
           && candidate.start < start - 1e-8)
           .sort((left, right) => right.start - left.start)[0];
+        if (annotation.beatSlices && event && event.pitches.length === 0
+          && previous && previous.pitches.length > 0) {
+          // A shared printed column ends at the other hand's next attack.
+          // The explicit continuation belongs to this hand and joins its
+          // immediately preceding chord, even if the display cell ended early.
+          previous.end = Math.max(previous.end, start);
+          event.pitches = [...previous.pitches];
+          event.restVoiceIndexes = undefined;
+        }
         if (event && event.pitches.length > 0 && previous && previous.end >= start - 1e-8
           && equalPitches([...event.pitches].sort((a, b) => a - b),
             [...previous.pitches].sort((a, b) => a - b))) {
@@ -5826,7 +5989,60 @@ function restoreAnnotatedTripletContinuations(
           event.tripletSpelling = true;
         }
       }
-      start += annotation.members[index]! * 2 / 3;
+      start += annotation.members[index]! * tupletScale(annotation);
+    }
+  }
+  // An ordinary chord tied into a shared bracket has no visible pitch atom.
+  // Its own voice queue supplies the sounding pitches. Reading it from the
+  // next printed atom would move the next attack to the start of the hold.
+  for (const annotation of options.annotations ?? []) {
+    if (annotation.type !== "triplet") continue;
+    const base = measureStarts[annotation.measure] ?? 0;
+    for (const ordinary of annotation.ordinary ?? []) {
+      if (!ordinary.continuation) continue;
+      const start = base + ordinary.offset;
+      if (events.some(event => event.voiceIndex === ordinary.part && event.pitches.length
+        && Math.abs(event.start - start) < 1e-8)) continue;
+      const prior = events.filter(event => event.voiceIndex === ordinary.part && event.start < start - 1e-8)
+        .sort((a, b) => b.start - a.start)[0];
+      if (!prior?.pitches.length) continue;
+      prior.end = Math.max(prior.end, start);
+      events.push({ start, end: start + ordinary.duration, pitches: [...prior.pitches],
+        voiceIndex: ordinary.part, metadataVoice: true, continuationOf: prior,
+        syntheticContinuation: true, writtenDurations: [ordinary.duration] });
+    }
+  }
+  // Ordinary pitched values after this owner's closed bracket are explicit
+  // outside ties. Their clock cannot come from a shared ruler when another
+  // staff keeps attacking on a finer binary grid.
+  for (const annotation of options.annotations ?? []) {
+    if (annotation.type !== "triplet" || annotation.scope !== "voice"
+      || annotation.end === undefined || !annotation.members?.length) continue;
+    const measureStart = measureStarts[annotation.measure] ?? 0;
+    let parent = events.filter((event) => event.voiceIndex === annotation.part
+      && event.pitches.length > 0 && event.start < measureStart + annotation.end! - 1e-8)
+      .sort((a, b) => b.start - a.start)[0];
+    if (!parent) continue;
+    for (const ordinary of [...(annotation.ordinary ?? [])].sort((a, b) => a.offset - b.offset)) {
+      if (ordinary.part !== annotation.part || ordinary.rest || ordinary.offset < annotation.end - 1e-8) continue;
+      const start = measureStart + ordinary.offset;
+      if (Math.abs(parent.end - start) > 1 / 192) continue;
+      let event = events.find((candidate) => candidate.voiceIndex === annotation.part
+        && Math.abs(candidate.start - start) < 1e-8);
+      if (event && event.pitches.length > 0
+        && !equalPitches([...event.pitches].sort((a, b) => a - b), [...parent.pitches].sort((a, b) => a - b))) continue;
+      if (!event) {
+        event = { start, end: start + ordinary.duration, pitches: [...parent.pitches],
+          voiceIndex: annotation.part, metadataVoice: true };
+        events.push(event);
+      }
+      event.end = start + ordinary.duration;
+      event.pitches = [...parent.pitches];
+      event.restVoiceIndexes = undefined;
+      event.continuationOf = parent;
+      event.syntheticContinuation = true;
+      event.tripletSpelling = true;
+      parent = event;
     }
   }
 }
@@ -5919,6 +6135,7 @@ function addIndependentVoiceContinuations(
   options: SlashScoreOptions,
   measureStarts: readonly number[],
   measureMeters: readonly SlashMeasureMeter[],
+  writtenScoreEnd?: number,
 ): TimedEvent[] {
   if (options.voiceCount <= 1) return [...events];
   const result = [...events];
@@ -5930,9 +6147,9 @@ function addIndependentVoiceContinuations(
     beatType: options.beatType as 2 | 4 | 8 | 16,
   };
   const lastMeter = measureMeters[measureMeters.length - 1] ?? fallbackMeter;
-  const scoreEnd = measureStarts.length > 0
+  const scoreEnd = writtenScoreEnd ?? (measureStarts.length > 0
     ? (measureStarts[measureStarts.length - 1] ?? 0) + lastMeter.beats * 4 / lastMeter.beatType
-    : fallbackMeter.beats * 4 / fallbackMeter.beatType;
+    : fallbackMeter.beats * 4 / fallbackMeter.beatType);
   // Existing continuation chains are immutable while this pass visits other
   // attacks. Newly generated members belong only to the attack being handled
   // and are appended to its local chain below, so index the original members
@@ -5978,7 +6195,7 @@ function addIndependentVoiceContinuations(
         : attack.tripletCrossBeat || attack.tripletScope === "voice"
           ? attack.tripletEnd : undefined;
       if (memberEnd !== undefined && memberEnd < nextStart - 1e-8
-        && !chain.some((event) => !event.syntheticContinuation
+        && !chain.some((event) => (!event.syntheticContinuation || event.tripletSpelling)
           && Math.abs(event.start - memberEnd) <= 1e-8)) {
         // Empty time after an owned tuplet is silence unless TXT explicitly
         // continues that voice at the boundary. Do not manufacture a tie as
@@ -6006,7 +6223,7 @@ function addIndependentVoiceContinuations(
         && tripletRegions.some((region) => {
           if (region.start < sharedGroupEnd - 1e-8 || region.start >= nextStart - 1e-8) return false;
           const span = Math.min(nextStart, region.end) - region.start;
-          return !isBinaryWrittenDuration(span) && isBinaryWrittenDuration(span * 1.5);
+          return !isBinaryWrittenDuration(span) && isBinaryWrittenDuration(span / tupletScale(region));
         }) ? sharedGroupEnd : undefined;
       const ordinaryStart = Math.min(nextStart, Math.max(attack.start,
         fractionalTailStart ?? memberEnd ?? attack.start));
@@ -6026,6 +6243,16 @@ function addIndependentVoiceContinuations(
           tripletRegions,
         ));
       }
+      // A sustained pitch can enter a second, separately owned tuplet after
+      // an ordinary tied chord. Its written member remains a distinct chord
+      // even when the binary metrical spelling would merge it with that chord.
+      for (const continuation of chain) {
+        if (continuation.tripletSpelling && continuation.tripletGroup
+          && !requiredStarts.some(start => Math.abs(start - continuation.start) <= 1e-8)) {
+          requiredStarts.push(continuation.start);
+        }
+      }
+      requiredStarts.sort((a, b) => a - b);
       const requiredKey = new Set(requiredStarts.map((value) => Math.round(value * 192)));
 
       // Source-less continuations are notation scaffolding. Keep only the
@@ -6123,7 +6350,7 @@ function parsedMidiFromEvents(
       for (const event of events) {
         if ((event.voiceIndex ?? options.voiceCount - 1) !== voice) continue;
         if (event.continuationOf) continue;
-        const key = Math.round(event.start * 192);
+        const key = slashFraction(event.start).toFloat();
         const attack = attacks.get(key) ?? { start: event.start, end: event.end, pitches: [] };
         attack.end = Math.max(attack.end, event.end);
         attack.pitches.push(...event.pitches);
@@ -6132,7 +6359,7 @@ function parsedMidiFromEvents(
       for (const event of events) {
         if ((event.voiceIndex ?? options.voiceCount - 1) !== voice || !event.continuationOf) continue;
         const root = continuationRoot(event);
-        const attack = attacks.get(Math.round(root.start * 192));
+        const attack = attacks.get(slashFraction(root.start).toFloat());
         if (attack) attack.end = Math.max(attack.end, event.end);
       }
       const continuationStarts = [...new Set(events
@@ -6410,10 +6637,6 @@ function applySlashContinuations(score: Score, events: readonly TimedEvent[]): v
   }
 }
 
-function slashFraction(value: number): Fraction {
-  return new Fraction(Math.round(value * 192), 192);
-}
-
 function setSlashWrittenDuration(chord: Chord, duration: number): void {
   const values = [
     { value: 4, beats: 4, beams: 0, dot: 0 },
@@ -6578,20 +6801,21 @@ function applySlashTuplets(
       event.start + memberSpans[index]!,
     ));
     if (!(groupEnd > groupStart + 1 / 384)) continue;
-    const rootOf = (event: TimedEvent): TimedEvent => {
+    const continues = (event: TimedEvent, source: TimedEvent): boolean => {
       let root = event;
       const seen = new Set<TimedEvent>();
       while (root.continuationOf && !seen.has(root)) {
         seen.add(root);
         root = root.continuationOf;
+        if (root === source) return true;
       }
-      return root;
+      return false;
     };
     const returnEvent = ordered[ordered.length - 1];
     const voiceScopedTuplet = owner?.scope === "voice"
       || ordered.every((event) => event.tripletScope === "voice");
     const rootedContinuations = events.filter((event) =>
-      event !== returnEvent && rootOf(event) === returnEvent);
+      event !== returnEvent && continues(event, returnEvent));
     // Only a continuation that actually leaves the Tuplet at its semantic
     // boundary is a real outside tie. The binary bridge can stretch the last
     // member past `groupEnd` and then split off a tiny continuation at that
@@ -6604,12 +6828,25 @@ function applySlashTuplets(
       && !hasBoundaryContinuation && rootedContinuations.length > 0
       ? Math.max(...rootedContinuations.map((event) => event.end))
       : null;
+    // A whole-chord tie can leave this measure after the visible 3:2 group.
+    // Its explicit release survives even when the binary bridge cannot retain
+    // the boundary continuation. Partial-chord ties stay in note-tie metadata.
+    const annotatedSustainEnd = owner?.sustainEnd !== undefined
+      ? (part.measures[owner.measure]?.position.toFloat() ?? 0) + owner.sustainEnd
+      : groupEnd;
+    // Once a tied pitch enters another declared group, that group's first
+    // member owns the remaining time. Only rebuild this group's ordinary
+    // bridge; both endpoints will be joined when the next group is restored.
+    const nextOwnedMember = returnContinuations.filter(event =>
+      event.tripletGroup && event.tripletGroup !== groupId && event.tripletSpelling)
+      .reduce((first, event) => Math.min(first, event.start), Infinity);
     const sustainEnd = returnEvent.pitches.length > 0
-      ? Math.max(
+      ? Math.min(nextOwnedMember, Math.max(
         groupEnd,
+        annotatedSustainEnd,
         ...(voiceScopedTuplet ? [] : [returnEvent.end]),
         ...returnContinuations.map((event) => event.end),
-      )
+      ))
       : groupEnd;
     const preceding = Boolean(ordered[0].continuationOf)
       && ordered[0].pitches.length > 0
@@ -6803,14 +7040,15 @@ function applySlashTuplets(
       event.start,
       memberSpans[index]!,
       event.pitches,
-      memberSpans[index]! * 1.5,
+      memberSpans[index]! / tupletScale(owner ?? ordered[0]),
       Boolean(event.continuationOf),
     )).filter((chord): chord is Chord => chord !== null);
     if (tripletChords.length !== ordered.length) continue;
     const first = tripletChords[0].notes[0];
     const last = tripletChords[tripletChords.length - 1].notes[0];
     if (!first || !last) continue;
-    const tuplet = new Tuplet(first, last);
+    const ratio = owner ?? ordered[0];
+    const tuplet = new Tuplet(first, last, ratio.ratioNumerator ?? 3, ratio.ratioDenominator ?? 2, part);
     tuplet.partIndex = voiceIndex;
     tuplet.voiceIndex = score.parts[voiceIndex]?.voiceIndex ?? voiceIndex + 1;
     tuplet.scope = owner?.scope
@@ -6979,8 +7217,8 @@ function linkSlashVariableTupletTails(score: Score): void {
   }
 }
 
-function slashGraceNote(chord: Chord, pitch: number): Note {
-  const value = slashPitch(pitch, chord.measure.key.fifths);
+function slashGraceNote(chord: Chord, pitch: number, fifths = chord.measure.key.fifths): Note {
+  const value = slashPitch(pitch, fifths);
   const note = new Note(chord);
   note.pitch = pitch;
   note.number = String(value.degree + 1);
@@ -7299,6 +7537,9 @@ function finestQuantize(options: SlashScoreOptions): MidiQuantizeDivision {
       }
     }
   }
+  // The auxiliary TXT glyph may be finer than the binary MIDI bridge.
+  // Written tuplet events restore that source resolution after conversion.
+  division = Math.min(128, division);
   return ([4, 8, 16, 32, 64, 128] as MidiQuantizeDivision[]).includes(division as MidiQuantizeDivision)
     ? division as MidiQuantizeDivision
     : 64;
@@ -7461,6 +7702,26 @@ function applyOpeningPickup(
 
 export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): SlashScoreResult {
   const options = optionsWithDirectives(text, baseOptions);
+  if (usesSlashSharedGrid(text)) {
+    const { score, rows, diagnostics, sources } = sharedGridScore(text, options);
+    score.headerTypography = normalizeHeaderTypography(options.headerTypography);
+    applySlashTempoMarks(score, options.tempoMarks ?? []);
+    // Shared rows resolve each token in its active key and install KeyMarks.
+    // Reapplying a legacy degree-to-MIDI transposition here would move it twice.
+    // Shared rows already rebuilt their exact written chord and tie objects.
+    // Other semantic annotations still use the traditional TXT readers.
+    const positions = score.parts.map(part => part.measures.map(m => m.position));
+    applySlashAnnotations(score, (options.annotations ?? []).filter(a => !["key","note-tie","triplet","meter","slur","ornament"].includes(a.type)));
+    score.parts.forEach((part, i) => part.measures.forEach((m, j) => { m.position = positions[i][j]; }));
+    score.parseRepeatInf();
+    if (options.kind === "keyboard" && options.keyboardKeyLabels)
+      applyKeyboardKeyLabels(score, options.keyboardTieAsZero ?? false, options.keyboardHideTieLabels ?? false);
+    const lines = sourceLines(text, options.kind);
+    return { score, sources, summary: { kind: options.kind,
+      measures: rows.length, pickupQuarterNotes: rows[0]?.pickup ? rows[0].length : 0, pickupRestCount: 0,
+      comments: lines.comments.length, ignoredTags: lines.ignoredTags, clippedGroups: 0, ignoredCharacters: 0,
+      diagnostics, warnings: [] } };
+  }
   if (options.sourceTimedRows) {
     const projected = projectSourceTimedRows(text, options);
     const parsed = parseSlashScore(projected.text, projected.options);
@@ -7474,17 +7735,7 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
   const lines = sourceLines(text, options.kind);
   if (lines.score.length === 0) throw new Error("没有找到斜杠谱小节；每个有效小节需单独一行并包含 / 分隔");
   const measureLength = options.beats * 4 / options.beatType;
-  const inferred = inferSlashMeter(
-    text,
-    options.symbolDurations,
-    options.spaceDivision,
-    options.braceMode,
-    options.noteDivision,
-    options.bracketMode ?? "triplet",
-    options.kind,
-    options,
-  );
-  const expectedGroups = groupsForMeter({ ...inferred, beats: options.beats, beatType: options.beatType });
+  const expectedGroups = groupsForMeter(options);
   const groupDuration = measureLength / Math.max(1, expectedGroups);
   const wholeMeasureGroups = options.wholeMeasureGroups
     ?? slashGroupsUseWholeMeasures(lines.score, options, groupDuration, measureLength);
@@ -7544,11 +7795,7 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
     beatType: options.beatType as 2 | 4 | 8 | 16,
   };
   const firstMeasureLength = firstMeter.beats * 4 / firstMeter.beatType;
-  const firstExpectedGroups = groupsForMeter({
-    ...inferred,
-    beats: firstMeter.beats,
-    beatType: firstMeter.beatType,
-  });
+  const firstExpectedGroups = groupsForMeter(firstMeter);
   const firstGroupDuration = firstMeasureLength / Math.max(1, firstExpectedGroups);
   const firstHasSound = firstGroups.some((group) => groupHasContent(group, options) && !isRestOnlyGroup(group, options));
   const structurallyShortOpening = !wholeMeasureGroups && firstHasSound &&
@@ -7562,14 +7809,33 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
   let clippedGroups = 0;
   let ignoredCharacters = 0;
   const diagnostics = slashScoreDiagnostics(text, options);
+  const ratioError = diagnostics.find(item => item.message.startsWith("连音比例 "));
+  if (ratioError) throw new Error(ratioError.message);
   const warnings: string[] = [];
   if (wholeMeasureGroups) warnings.push("已按音符和空格自身时值，将每个 / 分段识别为一小节");
 
   const measureStarts: number[] = [];
+  let finalWrittenLength = 0;
   let elapsed = 0;
   for (const meterSpec of measureMeters) {
     measureStarts.push(elapsed);
     elapsed += meterSpec.beats * 4 / meterSpec.beatType;
+  }
+  const finalGroups = logicalMeasures[logicalMeasures.length - 1];
+  const finalMeter = measureMeters[measureMeters.length - 1];
+  if (finalGroups?.length && finalMeter) {
+    const nominal = finalMeter.beats * 4 / finalMeter.beatType;
+    const beat = nominal / Math.max(1, groupsForMeter(finalMeter));
+    // A legacy group may omit one implicit pitch cell (`Z...` is still a
+    // quarter group on a sixteenth grid). Its markers cannot safely declare
+    // a fractional final beat. Generated fractional tails state that clock
+    // explicitly; missing complete groups already declare a short final bar.
+    const { finalLength: explicitLength } = slashBoundaryDurations(text, options);
+    finalWrittenLength = explicitLength !== undefined
+      ? Math.min(nominal, explicitLength)
+      : wholeMeasureGroups ? nominal : Math.min(nominal, finalGroups.length * beat);
+    if (logicalMeasures.length === 1) pickupTargetQuarterNotes = Math.min(pickupTargetQuarterNotes, finalWrittenLength);
+    elapsed = measureStarts[measureStarts.length - 1]! + finalWrittenLength;
   }
   logicalMeasures.forEach((groups, measureIndex) => {
     const meterSpec = measureMeters[measureIndex] ?? {
@@ -7577,20 +7843,18 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
       beatType: options.beatType as 2 | 4 | 8 | 16,
     };
     const localMeasureLength = meterSpec.beats * 4 / meterSpec.beatType;
-    const localExpectedGroups = groupsForMeter({
-      ...inferred,
-      beats: meterSpec.beats,
-      beatType: meterSpec.beatType,
-    });
+    const localExpectedGroups = groupsForMeter(meterSpec);
     const localGroupDuration = localMeasureLength / Math.max(1, localExpectedGroups);
     const absoluteMeasureStart = measureStarts[measureIndex] ?? measureIndex * measureLength;
+    const writtenLength = measureIndex === logicalMeasures.length - 1 && finalWrittenLength > 0
+      ? finalWrittenLength : localMeasureLength;
     groups.forEach((group, groupIndex) => {
       const groupStart = wholeMeasureGroups ? 0 : groupIndex * localGroupDuration;
-      if (groupStart >= localMeasureLength - 1e-8) {
+      if (groupStart >= writtenLength - 1e-8) {
         if (groupHasContent(group, options) && !isRestOnlyGroup(group, options)) clippedGroups++;
         return;
       }
-      const target = Math.min(wholeMeasureGroups ? localMeasureLength : localGroupDuration, localMeasureLength - groupStart);
+      const target = Math.min(wholeMeasureGroups ? localMeasureLength : localGroupDuration, writtenLength - groupStart);
       const eventStartIndex = events.length;
       const result = parseGroup(
         group,
@@ -7633,7 +7897,7 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
   // persisted timing used by merged brackets. Some shared rulers omit the 0
   // while a different voice sounds across the boundary.
   for (const annotation of options.annotations ?? []) {
-    if (annotation.type !== "triplet" || annotation.scope !== "voice"
+    if (annotation.type !== "triplet" || (annotation.scope !== "voice" && !annotation.beatSlices)
       || annotation.end === undefined) continue;
     const measureStart = measureStarts[annotation.measure];
     const meter = measureMeters[annotation.measure];
@@ -7714,6 +7978,7 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
     options,
     measureStarts,
     measureMeters,
+    elapsed,
   );
   adoptSharedTripletSpelling(voicedEvents, tripletSpellingRegions);
   const parsed = parsedMidiFromEvents(
@@ -7874,6 +8139,25 @@ export function parseSlashScore(text: string, baseOptions: SlashScoreOptions): S
   }));
   applyNoteTimingEdits(imported.score, options.noteTimingEdits ?? [], "slash");
   normalizeScoreRestSpelling(imported.score);
+  if (finalWrittenLength > 1e-8) {
+    const limit = new Fraction(Math.round(finalWrittenLength * 192), 192);
+    for (const part of imported.score.parts) {
+      const last = part.measures[logicalMeasures.length - 1];
+      if (!last) continue;
+      last.entries = last.entries.filter((entry) => !(entry instanceof Chord)
+        || entry.position.compareTo(limit) < 0);
+      for (const entry of last.entries) {
+        if (entry instanceof Chord && entry.duration && entry.position.plus(entry.duration).compareTo(limit) > 0) {
+          entry.duration = limit.minus(entry.position);
+          const tuplet = entry.notes.find(note => note.tuplet)?.tuplet;
+          setSlashWrittenDuration(entry, (tuplet?.writtenMemberDuration(entry.duration) ?? entry.duration).toFloat());
+        }
+      }
+      if (last.timingMinimumDuration && last.timingMinimumDuration.compareTo(limit) > 0) {
+        last.timingMinimumDuration = limit;
+      }
+    }
+  }
   // `midiToScore()` builds its repeat/play range before
   // ensureSlashMeasureSpan() restores TXT-declared all-rest tail measures.
   // Layout follows playData when present, so without rebuilding it the tail
@@ -7960,13 +8244,13 @@ function accidentalPrefix(accidental: number): string {
   return accidental > 0 ? "#".repeat(accidental) : accidental < 0 ? "b".repeat(-accidental) : "";
 }
 
-function numericPitchValue(pitch: number, fifths: number): string {
+export function numericPitchValue(pitch: number, fifths: number): string {
   const value = slashPitch(pitch, fifths);
   const octave = value.octave > 0 ? "+".repeat(value.octave) : "-".repeat(-value.octave);
   return accidentalPrefix(value.accidental) + octave + String(value.degree + 1);
 }
 
-function keyboardPitchValue(pitch: number, fifths: number): string {
+export function keyboardPitchValue(pitch: number, fifths: number): string {
   const value = slashPitch(pitch, fifths);
   let octave = value.octave;
   let prefix = "";
@@ -8124,6 +8408,96 @@ function intrinsicTupletSpelling(
   return { weights, extra: Math.max(0, extra) };
 }
 
+/** All members of an overlapping cluster share its printed beat slices. */
+function crossBeatTuplets(measures: readonly (Measure | undefined)[], beat: number): Set<Tuplet> {
+  const ranges = new Map<Tuplet, { tuplet: Tuplet; start: number; end: number }>();
+  for (const measure of measures) for (const entry of measure?.entries ?? []) {
+    if (!(entry instanceof Chord)) continue;
+    for (const note of entry.notes) {
+      const tuplet = note.tuplet;
+      if (!tuplet || tuplet.ornamentProxy || ranges.has(tuplet)) continue;
+      const members = tuplet.memberChords().filter(chord => chord.measure === measure);
+      if (members.length === 0) continue;
+      const last = members[members.length - 1]!;
+      ranges.set(tuplet, { tuplet, start: members[0]!.position.toFloat(),
+        end: last.position.plus(last.duration ?? new Fraction(0)).toFloat() });
+    }
+  }
+  const sorted = [...ranges.values()].sort((left, right) => left.start - right.start);
+  const result = new Set<Tuplet>();
+  for (let first = 0; first < sorted.length;) {
+    const start = sorted[first]!.start;
+    let end = sorted[first]!.end;
+    let next = first + 1;
+    while (next < sorted.length && (sorted[next]!.start < end - 1e-8
+      || Math.abs(sorted[next]!.start - end) < 1e-8
+        && Math.abs(end / beat - Math.round(end / beat)) > 1e-8)) {
+      end = Math.max(end, sorted[next]!.end);
+      next++;
+    }
+    const cluster = sorted.slice(first, next);
+    // An adjacent bracket at an off-binary boundary cannot advance a shared
+    // ruler with ordinary dots. One printed slice owns both independently
+    // identified groups; each member still uses its own written ratio.
+    const offGridJoin = cluster.length > 1 && cluster.some(item =>
+      !isBinaryWrittenDuration(item.start) || !isBinaryWrittenDuration(item.end));
+    const mixedRatio = measures.length > 1 && cluster.some(item => tupletPrefix(item.tuplet) !== "");
+    if (offGridJoin || mixedRatio || cluster.some(item => item.tuplet.first.chord.measure !== item.tuplet.last.chord.measure)
+      || Math.floor((start + 1e-8) / beat) !== Math.floor((end - 1e-8) / beat)) {
+      for (let member = first; member < next; member++) result.add(sorted[member]!.tuplet);
+    }
+    first = next;
+  }
+  return result;
+}
+
+/** JPW's all-scope is local to its staff when another staff keeps a binary clock. */
+function independentlyTimedTuplets(measures: readonly (Measure | undefined)[]): Set<Tuplet> {
+  const result = new Set<Tuplet>();
+  measures.forEach((measure, partIndex) => {
+    if (!measure) return;
+    for (const entry of measure.entries) {
+      if (!(entry instanceof Chord)) continue;
+      for (const note of entry.notes) {
+        const tuplet = note.tuplet;
+        if (!tuplet || tuplet.ornamentProxy || result.has(tuplet)) continue;
+        const members = tuplet.memberChords();
+        const start = tuplet.actualStart ?? members[0]?.position;
+        if (!start) continue;
+        const end = tuplet.actualEnd ?? members.reduce((latest, member) => {
+          const finish = member.position.plus(member.duration ?? new Fraction(0));
+          return finish.compareTo(latest) > 0 ? finish : latest;
+        }, start);
+        const beat = measure.time.beatType === 8 && measure.time.beats >= 6
+          && measure.time.beats % 3 === 0 ? 1.5 : 4 / measure.time.beatType;
+        const explicitContinuation = members.length === 1 && members.some((member) => member.transparentContinuation
+          || member.notes.length > 0 && member.notes.every((tone) => tone.tieEnd && tone.tiePrev !== null));
+        const memberEdges = members.flatMap((member) => [member.position.toFloat(),
+          member.position.plus(member.duration ?? new Fraction(0)).toFloat()]);
+        const independentBoundary = (position: Fraction): boolean => position.compareTo(start) > 0
+          && position.compareTo(end) < 0
+          && memberEdges.every((edge) => Math.abs(edge - position.toFloat()) > 1e-8);
+        // Cross-beat groups already own beat slices.
+        if (Math.floor((start.toFloat() + 1e-8) / beat) !== Math.floor((end.toFloat() - 1e-8) / beat)) continue;
+        if (measures.some((parallel, parallelIndex) => parallelIndex !== partIndex
+          && (parallel?.entries ?? []).some((candidate) => candidate instanceof Chord
+            && !candidate.generatedTimingContinuation && candidate.duration
+            && !candidate.notes.some((member) => member.tuplet)
+            && candidate.position.compareTo(end) < 0
+            && candidate.position.plus(candidate.duration).compareTo(start) > 0
+            // Ordinary attacks exactly on the shared 3:2 member edges still
+            // use that clock, including a tied accompaniment's 2/3 value.
+            && (independentBoundary(candidate.position)
+              || independentBoundary(candidate.position.plus(candidate.duration))
+              || explicitContinuation)))) {
+          result.add(tuplet);
+        }
+      }
+    }
+  });
+  return result;
+}
+
 /** Re-encode semantic tuplets and retain their real span on the TXT timeline. */
 function preserveScoreTuplets(
   events: OutputEvent[],
@@ -8165,14 +8539,14 @@ function preserveScoreTuplets(
         seenTuplets.add(tuplet);
         const chain = tuplet.memberChords().filter((chord) => chord.measure === measure);
         if (chain.length === 0) continue;
-        const start = tuplet.actualStart?.toFloat() ?? chain[0]!.position.toFloat();
-        const end = tuplet.actualEnd?.toFloat() ?? Math.max(...chain.map((chord) =>
-          chord.position.plus(chord.duration ?? new Fraction(1, 192)).toFloat()));
+        const start = chain[0]!.position.toFloat();
+        const last = chain[chain.length - 1]!;
+        const end = last.position.plus(last.duration ?? new Fraction(0)).toFloat();
         infos.push({
           tuplet,
           measure,
           partIndex,
-          voice: clamp(tuplet.voiceIndex ?? partIndex + 1, 1, voiceCount),
+          voice: clamp(tuplet.scope === "voice" ? tuplet.voiceIndex ?? partIndex + 1 : partIndex + 1, 1, voiceCount),
           chain,
           start,
           end,
@@ -8181,20 +8555,33 @@ function preserveScoreTuplets(
     }
   });
   const handledTuplets = new Set<Tuplet>();
-  const scoped = infos.filter((info) => info.tuplet.scope === "voice")
+  // JPW and legacy TXT tuplets keep their all-voice ownership. Their actual
+  // span still crosses the same slash boundaries as a cursor-owned group.
+  const slicedTuplets = crossBeatTuplets(measures, beatDuration);
+  const independentTuplets = voiceCount > 1 ? independentlyTimedTuplets(measures) : new Set<Tuplet>();
+  const scoped = infos.filter((info) => voiceCount > 1 && info.tuplet.scope === "voice"
+    || independentTuplets.has(info.tuplet) || slicedTuplets.has(info.tuplet))
     .sort((left, right) => left.start - right.start || right.end - left.end);
   for (let at = 0; at < scoped.length;) {
     const cluster: TupletExportInfo[] = [scoped[at]!];
     let clusterStart = scoped[at]!.start;
     let clusterEnd = scoped[at]!.end;
     let cursor = at + 1;
-    while (cursor < scoped.length && scoped[cursor]!.start < clusterEnd - 1e-8) {
+    while (cursor < scoped.length && (scoped[cursor]!.start < clusterEnd - 1e-8
+      || Math.abs(scoped[cursor]!.start - clusterEnd) < 1e-8
+        && Math.abs(clusterEnd / beatDuration - Math.round(clusterEnd / beatDuration)) > 1e-8
+        && slicedTuplets.has(scoped[cursor]!.tuplet))) {
       cluster.push(scoped[cursor]!);
       clusterStart = Math.min(clusterStart, scoped[cursor]!.start);
       clusterEnd = Math.max(clusterEnd, scoped[cursor]!.end);
       cursor++;
     }
     at = cursor;
+    // Prefer the explicit ratio when, for example, a 3:2 and a 7:4 occupy
+    // the same beat. The metadata still identifies each voice's own group.
+    const displayRatio = (cluster.find(info => tupletPrefix(info.tuplet) !== "") ?? cluster[0]!).tuplet;
+    const explicitRatio = tupletPrefix(displayRatio) !== "";
+    const scale = tupletScale(displayRatio);
     const tupleVoices = new Set(cluster.map((info) => info.voice));
     const relevant = events.filter((event) => event.start >= clusterStart - 1e-8
       && event.start < clusterEnd - 1e-8);
@@ -8214,12 +8601,12 @@ function preserveScoreTuplets(
     const mergeParallelMaterial = parallelEvents.length > 0;
     const crossesBeat = Math.floor((clusterStart + 1e-8) / beatDuration)
       !== Math.floor((clusterEnd - 1e-8) / beatDuration);
-    if (crossesBeat && noteUnit <= baseUnit + 1e-8) {
+    if ((crossesBeat || cluster.some(info => slicedTuplets.has(info.tuplet))) && noteUnit <= baseUnit + 1e-8) {
       // A slash is a real beat boundary for plain TXT readers. Keep the
       // rhythmic ruler in every covered beat, instead of packing the whole
       // group into the first bracket and leaving later beats as placeholders.
       // Only the printed columns snap; annotations retain both voice clocks.
-      const step = baseUnit * 2 / 3;
+      const step = (explicitRatio ? glyphUnit : baseUnit) * scale;
       for (let beat = Math.floor(clusterStart / beatDuration);
         beat * beatDuration < clusterEnd - 1e-8; beat++) {
         const start = Math.max(clusterStart, beat * beatDuration);
@@ -8232,30 +8619,58 @@ function preserveScoreTuplets(
             start + Math.round((source.start - start) / step) * step));
           // A printed column may snap, but distinct real attacks are never
           // merged into a chord, even when their printed positions coincide.
-          const key = Math.round(source.start * 192) / 192;
+          const key = source.start;
           let column = columns.get(key);
           if (!column) {
-            column = { start: snapped, end: snapped, chords: [], voiceIndexes: [], restVoiceIndexes: [] };
+            column = { start: explicitRatio ? source.start : snapped, end: snapped, chords: [], voiceIndexes: [], restVoiceIndexes: [] };
             columns.set(key, column);
           }
-          column.chords.push(...source.chords);
-          column.voiceIndexes!.push(...source.voiceIndexes ?? []);
+          source.chords.forEach((chord, chordIndex) => {
+            const continuation = chord.transparentContinuation || !chord.rest && chord.notes.length > 0
+              && chord.notes.every((note) => note.tieEnd && note.tiePrev !== null);
+            if (continuation && chord.notes.some((note) => note.tuplet && slicedTuplets.has(note.tuplet))) return;
+            column!.chords.push(chord);
+            column!.voiceIndexes!.push(source.voiceIndexes?.[chordIndex] ?? voiceCount);
+          });
           column.restVoiceIndexes!.push(...source.restVoiceIndexes ?? []);
         }
-        const ordered = [...columns.values()].sort((a, b) => a.start - b.start);
-        let body = durationText(((ordered[0]?.start ?? end) - start) * 1.5);
-        let written = ((ordered[0]?.start ?? end) - start) * 1.5;
+        // A pure tied member consumes elapsed time, not an explicit rest
+        // atom. On a later save adjacent tied members may collapse into one
+        // value; a printed zero would then steal the following real attack.
+        const ordered = [...columns.values()].filter((column) => column.chords.length > 0
+          || (column.restVoiceIndexes?.length ?? 0) > 0).sort((a, b) => a.start - b.start);
+        if (explicitRatio && noteUnit <= 1e-9) {
+          // Reserve one visible cell per distinct onset. Rounding two nearby
+          // attacks to the same cell can otherwise turn them into a chord or
+          // an implicit grace note. Only truly simultaneous tones share a slot.
+          const cellCount = Math.round((end - start) / step);
+          let lastCell = -1;
+          for (const [index, column] of ordered.entries()) {
+            const nearest = Math.round((column.start - start) / step);
+            const cell = Math.max(lastCell + 1, Math.min(nearest, cellCount - ordered.length + index));
+            column.start = start + cell * step;
+            lastCell = cell;
+          }
+        }
+        let body = durationText(((ordered[0]?.start ?? end) - start) / scale);
+        let written = ((ordered[0]?.start ?? end) - start) / scale;
         ordered.forEach((column, index) => {
           let token = outputToken(column, kind, fifthsAt(column.start), voiceCount,
             ordering, groups, durationText, undefined, true) || "0";
           token = slashMordentToken(column, token, kind, fifthsAt(column.start), voiceCount,
             groups, undefined, undefined, true);
-          token = explicitDefaultTimedToken(token, voiceCount);
+          if (!explicitRatio) token = explicitDefaultTimedToken(token, voiceCount);
           const next = ordered[index + 1]?.start ?? end;
           // Distinct attacks can share a snapped position. Tight adjacency
           // still consumes a half-cell, so debit it from the following cell
           // instead of adding it on top of an already full beat's markers.
-          const remaining = (next - start) * 1.5 - written;
+          const remaining = (next - start) / scale - written;
+          if (explicitRatio && noteUnit <= 1e-9) {
+            if (index > 0 && !delimiterFor("chord", groups)) body += "	";
+            body += token + durationText(Math.max(glyphUnit, Math.round(remaining / glyphUnit) * glyphUnit));
+            written = (next - start) / scale;
+            return;
+          }
           const nominal = noteUnit <= 1e-9 && remaining < baseUnit - 1e-8
             ? baseUnit / 2
             : Math.max(noteUnit, Math.floor((remaining + 1e-8) / baseUnit) * baseUnit);
@@ -8265,7 +8680,7 @@ function preserveScoreTuplets(
           written += nominal;
         });
         events.push({ start, end, chords: [], voiceIndexes: [],
-          specialToken: `${delimiter[0]}${body}${delimiter[1]}`,
+          specialToken: `${delimiter[0]}${tupletPrefix(displayRatio)}${body}${delimiter[1]}`,
           embeddedDuration: end - start, parallelVoiceTuplet: false });
       }
       for (const event of relevant) hidden.add(event);
@@ -8278,7 +8693,7 @@ function preserveScoreTuplets(
       ...cluster.flatMap((info) => info.chain.map((chord) => chord.position.toFloat())),
       ...relevant.filter((event) => event.chords.length > 0
         || (event.restVoiceIndexes?.length ?? 0) > 0).map((event) => event.start),
-    ].map((value) => Math.round(value * 192) / 192))].sort((left, right) => left - right);
+    ].map(value => slashFraction(value).toFloat()))].sort((left, right) => left - right);
     const atoms: string[] = [];
     for (const start of starts) {
       const sources = events.filter((event) => Math.abs(event.start - start) < 1 / 192);
@@ -8423,7 +8838,7 @@ function preserveScoreTuplets(
       };
       events.push(first);
     }
-    first.specialToken = `${delimiter[0]}${atoms.join(delimiterFor("chord", groups) ? "" : "\t")}${delimiter[1]}`;
+    first.specialToken = `${delimiter[0]}${tupletPrefix(displayRatio)}${atoms.join(delimiterFor("chord", groups) ? "" : "\t")}${delimiter[1]}`;
     first.embeddedDuration = clusterEnd - clusterStart;
     first.end = Math.max(first.end, clusterEnd);
     first.parallelVoiceTuplet = false;
@@ -8465,7 +8880,7 @@ function preserveScoreTuplets(
         if (endsTuplet(chord)) break;
       }
       if (!endsTuplet(chain[chain.length - 1])) continue;
-      const tupletVoice = clamp(tuplet.voiceIndex ?? partIndex + 1, 1, voiceCount);
+      const tupletVoice = clamp(tuplet.scope === "voice" ? tuplet.voiceIndex ?? partIndex + 1 : partIndex + 1, 1, voiceCount);
       const chainEnd = chain[chain.length - 1].position
         .plus(chain[chain.length - 1].duration ?? new Fraction(0)).toFloat();
       if (tuplet.scope === "all" && events.some((event) => !hidden.has(event)
@@ -8520,9 +8935,10 @@ function preserveScoreTuplets(
           1 / 192,
           chord.duration?.toFloat() ?? output.end - output.start,
         );
-        return actual * 1.5;
+        return actual / tupletScale(tuplet);
       });
-      const intrinsic = tuplet.scope === "all" && !tuplet.ornamentProxy
+      const voiceScoped = voiceCount > 1 && (tuplet.scope === "voice" || independentTuplets.has(tuplet));
+      const intrinsic = !voiceScoped && tuplet.scope === "all" && !tuplet.ornamentProxy
         && !chain.some((chord) => chord.transparentContinuation)
         && !(tuplet.last.tieNext && !chain.includes(tuplet.last.tieNext.chord))
         ? intrinsicTupletSpelling(chain, noteUnit, glyphUnit)
@@ -8534,7 +8950,7 @@ function preserveScoreTuplets(
       // duration.
       const useAttachedSubdivision = noteUnit <= 1e-9
         && nominalDurations.some((duration) => duration < baseUnit - 1e-8);
-      const splitParallelVoices = tuplet.scope === "voice" && !tuplet.ornamentProxy;
+      const splitParallelVoices = voiceScoped && !tuplet.ornamentProxy;
       const eventForVoice = (output: OutputEvent, includeTupletVoice: boolean): OutputEvent => {
         if (!splitParallelVoices) {
           return includeTupletVoice
@@ -8623,13 +9039,13 @@ function preserveScoreTuplets(
           ? ""
           : durationText(Math.max(0, containerNominal - noteUnit)));
       }).join(!delimiterFor("chord", groups) && !tuplet.ornamentProxy ? "\t" : "");
-      const tripletToken = `${delimiter[0]}${atoms}${delimiter[1]}`
+      const tripletToken = `${delimiter[0]}${tupletPrefix(tuplet)}${atoms}${delimiter[1]}`
         + (intrinsic ? durationText(intrinsic.extra) : "");
       first.specialToken = tripletToken;
       first.embeddedDuration = chain.reduce((sum, chord) =>
         sum + Math.max(1 / 192, chord.duration?.toFloat() ?? 0), 0);
       if (!tuplet.ornamentProxy) first.end = Math.max(first.end, first.start + first.embeddedDuration);
-      first.parallelVoiceTuplet = tuplet.scope === "voice"
+      first.parallelVoiceTuplet = voiceScoped
         && voiceCount > 1
         && explicitTimedContainerVoice(atoms) !== null;
       // The last member may have an explicit tie continuation regardless of
@@ -8643,7 +9059,12 @@ function preserveScoreTuplets(
       if (tail && tail.measure === measure && !chain.includes(tail)) {
         const tailEvent = events.find((event) =>
           Math.abs(event.start - tail.position.toFloat()) < 1 / 192);
-        if (tailEvent && !tailEvent.chords.includes(tail)) {
+        // Another voice may already attack here, with or without a completed
+        // rhythmic container. Never overwrite that container or insert the
+        // tied voice as a new attack beside it: measureEvents already carries
+        // the original member's full sounding end. This is independent of
+        // which hand's tuplet is serialized first.
+        if (tailEvent && tailEvent.embeddedDuration === undefined && tailEvent.chords.length === 0) {
           tailEvent.chords.push(tail);
           tailEvent.voiceIndexes = [...(tailEvent.voiceIndexes ?? []), tupletVoice];
           tailEvent.specialToken = undefined;
@@ -8745,7 +9166,7 @@ function preserveScoreTuplets(
   return visible;
 }
 
-function measureEvents(score: Score, measureIndex: number): OutputEvent[] {
+function measureEvents(score: Score, measureIndex: number, explicitTiesByPart: readonly boolean[]): OutputEvent[] {
   const grouped = new Map<number, {
     start: number;
     attackEnds: number[];
@@ -8763,7 +9184,7 @@ function measureEvents(score: Score, measureIndex: number): OutputEvent[] {
     // A chord subset can stop while another member sustains. Keep its real
     // written segments; explicit note-tie annotations reconnect only the
     // continuing occurrences after parsing the normal visible TXT atoms.
-    const explicitMemberTies = partNeedsExplicitNoteTies(part);
+    const explicitMemberTies = explicitTiesByPart[partIndex];
     const chords = measure.entries.filter((entry): entry is Chord => entry instanceof Chord)
       .sort((left, right) => left.position.compareTo(right.position));
     for (const entry of chords) {
@@ -8778,7 +9199,7 @@ function measureEvents(score: Score, measureIndex: number): OutputEvent[] {
           && sounding.every((note) => note.tieEnd)));
       const start = entry.position.toFloat();
       const duration = entry.duration?.toFloat() ?? 0.25;
-      const key = Math.round(start * 192);
+      const key = start;
       const item = grouped.get(key) ?? {
         start,
         attackEnds: [],
@@ -9415,7 +9836,7 @@ function retainMidiOnsets(
 
 function delimiterFor(
   mode: SlashGroupMode,
-  options: SlashExportGroupModes,
+  options: SlashDelimiterModes,
 ): readonly [string, string] | null {
   const specs = slashDelimiterSpecs({
     braceMode: options.braceMode,
@@ -9692,7 +10113,7 @@ function scoreFifthsAt(
   return fifths;
 }
 
-function slashGroupDirective(label: string, mode: SlashGroupMode): string | null {
+function slashGroupDirective(label: string, mode: SlashGroupMode, shared = false): string | null {
   if (mode === "none") return null;
   const description = mode === "chord"
       ? "和弦（括号内音符同时发声）"
@@ -9701,7 +10122,7 @@ function slashGroupDirective(label: string, mode: SlashGroupMode): string | null
     : mode === "arpeggio"
       ? "琶音（括号内两个及以上音按滚奏和弦处理）"
       : mode === "triplet"
-        ? "三连音（括号内三个时值按 3:2 压缩）"
+        ? shared ? "三连音（紧写沿用三连音，空白分列按共享拍格读）" : "三连音（括号内三个时值按 3:2 压缩）"
         : mode === "trill"
           ? "颤音（括号内音符仅作装饰，不增加小节拍长）"
           : "细分（最低时值再除以2并计入拍长）";
@@ -9821,12 +10242,16 @@ export function scoreToSlashScore(
     angleMode,
     parenMode,
   };
-  if (!delimiterFor("chord", exportGroups)) {
+  const shared = !midiExport?.sourceMidi && needsSharedGrid(score);
+  const explicitTiesByPart = shared ? [] : score.parts.map(part => partNeedsExplicitNoteTies(part, false));
+  const explicitRestMeasures = new Set(midiExport?.preserveExplicitRestMeasures);
+  if (!shared && !delimiterFor("chord", exportGroups)) {
     // An implicit fine-cell run is ambiguous with a bare chord. Require a
     // real duration spelling before separating preserved tuplet members.
     for (const part of score.parts) for (const measure of part.measures) for (const entry of measure.entries) {
       if (!(entry instanceof Chord) || !entry.notes.some(note => note.tuplet && !note.tuplet.ornamentProxy)) continue;
-      let remaining = Math.max(0, (entry.duration?.toFloat() ?? 0) * 1.5 - noteUnit);
+      const owner = entry.notes.find(note => note.tuplet)?.tuplet;
+      let remaining = Math.max(0, (entry.duration?.toFloat() ?? 0) / tupletScale(owner) - noteUnit);
       for (const glyph of durationGlyphs) remaining -= Math.floor((remaining + 1e-8) / glyph.quarterNotes) * glyph.quarterNotes;
       if (remaining > 1e-8) throw new Error("没有和弦括号时，三连音成员需要可精确表示的显式时值；请先设置所需更细单位。");
     }
@@ -9834,7 +10259,7 @@ export function scoreToSlashScore(
   const ordering = midiExport?.ordering ?? "pitch-asc";
   const detectedGestures = midiExport?.sourceMidi
     ? importedMidiSlashGestures(score, midiExport.sourceMidi)
-      ?? detectMidiSlashGestures(midiExport.sourceMidi, division)
+      ?? detectMidiSlashGestures(midiExport.sourceMidi, division === 256 ? 128 : division)
     : null;
   const midiGestures = detectedGestures
     ? [...detectedGestures.grace, ...detectedGestures.arpeggio, ...detectedGestures.triplet]
@@ -9856,7 +10281,7 @@ export function scoreToSlashScore(
         && measure.position.toFloat() + measure.time.beats * 4 / measure.time.beatType > gesture.anchor + 1e-8) ?? -1;
       if (measureIndex < 0) return false;
       const start = score.parts[0].measures[measureIndex].position.toFloat();
-      const columns = retainMidiOnsets(measureEvents(score, measureIndex), start, midiOnsets, voiceCount > 1, firstMidiOnsetKey)
+      const columns = retainMidiOnsets(measureEvents(score, measureIndex, explicitTiesByPart), start, midiOnsets, voiceCount > 1, firstMidiOnsetKey)
         .filter((event) => event.chords.length > 0 && event.start >= gesture.anchor - start - 1e-8
           && event.start < gesture.end - start - 1e-8);
       const members = gesture.events.map((member) => columns.find((event) =>
@@ -9892,11 +10317,11 @@ export function scoreToSlashScore(
   if (score.arranger) lines.push(`编曲 = ${score.arranger}`);
   if (score.lyricist) lines.push(`作词 = ${score.lyricist}`);
   const groupDirectives = [
-    slashGroupDirective("花括号", braceMode),
-    slashGroupDirective("方括号", bracketMode),
-    slashGroupDirective("竖线括号", barMode),
-    slashGroupDirective("尖括号", angleMode),
-    slashGroupDirective("圆括号", parenMode),
+    slashGroupDirective("花括号", braceMode, shared),
+    slashGroupDirective("方括号", bracketMode, shared),
+    slashGroupDirective("竖线括号", barMode, shared),
+    slashGroupDirective("尖括号", angleMode, shared),
+    slashGroupDirective("圆括号", parenMode, shared),
   ].filter((line): line is string => line !== null);
   lines.push(
     `1 = ${keyName(fifths)}`,
@@ -9909,27 +10334,54 @@ export function scoreToSlashScore(
       return `速度 = 每分钟${bpm}${unit}(${bpm} BPM)`;
     })(),
     symbol === " " ? `空格 = ${division}分音符` : `${symbol || "符号"} = ${division}分音符`,
+    ...(shared && durationNotation ? [
+      ...durationGlyphs.filter(g => g.glyph !== symbol).map(g => (g.glyph === " " ? "空格" : g.glyph) + " = " + (4/g.quarterNotes) + "分音符"),
+      ...(durationNotation.noteDivision ? [`音符自身时值 = ${durationNotation.noteDivision}分音符`] : []),
+    ] : []),
+    ...(shared ? [sharedGridDirective, ...serializeSlashReadableDirectives(score.keyMarks.map(mark =>
+      ({ type: "key", measure: mark.measure, offset: mark.offset.toFloat(), fifths: mark.fifths })))] : []),
     ...additionalDurationDirectives,
     ...groupDirectives,
     "",
   );
 
+  const sharedRows = shared ? sharedGridRows(score, { ...exportGroups, kind, voiceCount, ordering }, {
+    symbol, glyphUnit: Math.min(...durationGlyphs.map(g => g.quarterNotes)), noteUnit, durationText, whole: wholeMeasureGroups,
+  }) : null;
   for (let measureIndex = 0; measureIndex < measureCount; measureIndex++) {
     const measure = score.parts[0]?.measures[measureIndex];
     const measureStart = measure?.position.toFloat() ?? measureIndex * beats * 4 / beatType;
     const measureBeats = measure?.time.beats ?? beats;
     const measureBeatType = measure?.time.beatType ?? beatType;
-    const measureLength = measureBeats * 4 / measureBeatType;
+    const nominalMeasureLength = measureBeats * 4 / measureBeatType;
+    const finalDurations = measureIndex === measureCount - 1
+      ? score.parts.flatMap((part) => {
+        const final = part.measures[measureIndex];
+        return final && (final.timingMinimumDuration || final.entries.some((entry) => entry instanceof Chord))
+          ? [final.duration.toFloat()] : [];
+      }) : [];
+    const measureLength = finalDurations.length > 0
+      ? Math.min(nominalMeasureLength, Math.max(...finalDurations)) : nominalMeasureLength;
+    if (sharedRows) {
+      const previous = score.parts[0]?.measures[measureIndex-1];
+      if (previous && (previous.time.beats !== measureBeats || previous.time.beatType !== measureBeatType))
+        lines.push(`${measureBeats}/${measureBeatType}拍:`);
+      if (measureIndex === measureCount-1 && measureLength < nominalMeasureLength-1e-8)
+        lines.push(`末小节时长 = ${Number(measureLength.toFixed(8))}四分音符`);
+      lines.push(sharedRows[measureIndex]);
+      continue;
+    }
     const compound = measureBeatType === 8
       && measureBeats >= 6
       && measureBeats % 3 === 0;
-    const groups = wholeMeasureGroups ? 1 : compound ? measureBeats / 3 : measureBeats;
+    const nominalGroupDuration = compound ? 1.5 : 4 / measureBeatType;
+    const groups = wholeMeasureGroups ? 1 : Math.ceil(measureLength / nominalGroupDuration - 1e-8);
     const groupDuration = wholeMeasureGroups
       ? measureLength
       : compound ? 1.5 : 4 / measureBeatType;
     const fifthsAt = (offset: number): number =>
       scoreFifthsAt(score, measureIndex, offset, fifths);
-    let events = measureEvents(score, measureIndex);
+    let events = measureEvents(score, measureIndex, explicitTiesByPart);
     for (const mark of score.crossPartArpeggios.filter((item) => item.measure === measureIndex)) {
       const event = events.find((item) => Math.abs(item.start - mark.offset.toFloat()) < 1 / 192);
       if (event) {
@@ -9938,7 +10390,7 @@ export function scoreToSlashScore(
     }
     const explicitRestPreference = midiExport?.showExplicitRests
       ?? durationNotation?.showExplicitRests;
-    const preserveInputRests = midiExport?.preserveExplicitRestMeasures?.includes(measureIndex) ?? false;
+    const preserveInputRests = explicitRestMeasures.has(measureIndex);
     const keepExplicitRests = preserveInputRests || (explicitRestPreference ?? voiceCount > 1);
     const preserveLeadingSilence = explicitRestPreference === false;
     if (!keepExplicitRests) events = collapseInternalRestEvents(events);
@@ -9982,9 +10434,7 @@ export function scoreToSlashScore(
         exportGroups,
         keepExplicitRests,
         groupDuration,
-        durationNotation
-          ? Math.min(...Object.values(effectiveMappings(durationNotation)).map((value) => 4 / value))
-          : Math.min(...durationGlyphs.map((glyph) => glyph.quarterNotes)),
+        Math.min(...durationGlyphs.map(glyph => glyph.quarterNotes)),
       );
     }
     // A tie entering this measure has no attack event in measureEvents():
@@ -10022,7 +10472,7 @@ export function scoreToSlashScore(
     const segments: string[] = [];
     for (let groupIndex = 0; groupIndex < groups; groupIndex++) {
       const start = groupIndex * groupDuration;
-      const end = start + groupDuration;
+      const end = Math.min(measureLength, start + groupDuration);
       const attacks = events
         .filter((item) => item.start >= start - 1e-8 && item.start < end - 1e-8)
         .map((item): OutputEvent => ({ ...item, continued: false }));
@@ -10063,7 +10513,7 @@ export function scoreToSlashScore(
         if (coveredByContainer) {
           // These events are already inside the earlier shared bracket.
           // Keep the slash ruler without inventing a new rest/attack here.
-          segments.push(durationText(groupDuration) || symbol);
+          segments.push(durationText(end - start) || symbol);
           continue;
         }
         if (preserveInputRests) {
@@ -10073,7 +10523,7 @@ export function scoreToSlashScore(
           // extend V1's final pitched member through an empty following beat.
           const voices = silentVoicesAt(start);
           if (voices.length === 0) {
-            segments.push(durationText(groupDuration) || symbol);
+            segments.push(durationText(end - start) || symbol);
             continue;
           }
           const restEvent: OutputEvent = {
@@ -10087,7 +10537,7 @@ export function scoreToSlashScore(
           const token = outputToken(restEvent, kind, fifthsAt(start), voiceCount, ordering, {
             ...exportGroups,
           }) || "0";
-          segments.push(token + durationText(Math.max(0, groupDuration - noteUnit)));
+          segments.push(token + durationText(Math.max(0, end - start - noteUnit)));
           continue;
         }
         const leadingSilence = !events.some((event) => event.chords.length > 0
@@ -10100,16 +10550,16 @@ export function scoreToSlashScore(
           const token = outputToken(writtenRest, kind, fifthsAt(start), voiceCount, ordering, {
             ...exportGroups,
           }) || "0";
-          segments.push(token + durationText(Math.max(0, groupDuration - noteUnit)));
+          segments.push(token + durationText(Math.max(0, end - start - noteUnit)));
           continue;
         }
         segments.push(durationNotation?.emptyGroupsAsRests
           ? " - "
-          : durationText(groupDuration) || symbol);
+          : durationText(end - start) || symbol);
         continue;
       }
       if (inGroup.length === 0) {
-        segments.push(durationText(groupDuration) || symbol);
+        segments.push(durationText(end - start) || symbol);
         continue;
       }
       const isAttachedHalfCell = (value: number): boolean => {
@@ -10202,13 +10652,16 @@ export function scoreToSlashScore(
           appendMarkers(end - cursor);
         }
       }
-      segments.push(out || durationText(groupDuration) || symbol);
+      segments.push(out || durationText(end - start) || symbol);
     }
     const previousMeasure = measureIndex > 0 ? score.parts[0]?.measures[measureIndex - 1] : undefined;
     if (measure && previousMeasure
       && (measure.time.beats !== previousMeasure.time.beats
         || measure.time.beatType !== previousMeasure.time.beatType)) {
       lines.push(`${measure.time.beats}/${measure.time.beatType}拍:`);
+    }
+    if (measureIndex === measureCount - 1 && measureLength < nominalMeasureLength - 1e-8) {
+      lines.push(`末小节时长 = ${Number(measureLength.toFixed(8))}四分音符`);
     }
     lines.push(segments.join("/") + "/");
   }
@@ -10235,7 +10688,7 @@ export function slashScoreTemplate(kind: SlashScoreKind): string {
 }
 
 /** Persist dialog choices inside a normal ignored TXT comment without deleting any user text. */
-export function embedSlashScoreOptions(text: string, options: SlashScoreOptions): string {
+export function embedSlashScoreOptions(text: string, options: SlashScoreOptions, sharedRhythm = usesSlashSharedGrid(text) ? readGridBinding(text) : undefined): string {
   const clean = stripSlashScoreOptions(text);
   const stored: Record<string, unknown> = {
     v: 2,
@@ -10262,6 +10715,7 @@ export function embedSlashScoreOptions(text: string, options: SlashScoreOptions)
     p: compactSlashGroupMode(options.parenMode ?? "chord"),
     o: options.ordering ?? "pitch-asc",
   };
+  if (sharedRhythm) stored.rg = sharedRhythm;
   if (options.wholeMeasureGroups) stored.wg = true;
   if (options.sourceTimedRows) {
     stored.st = true;
@@ -10293,9 +10747,12 @@ export function embedSlashScoreOptions(text: string, options: SlashScoreOptions)
   const lines = clean.replace(/^\uFEFF/, "")
     .split(/\r?\n/)
     .filter((item) => !/^\s*\/\/\s*@jpeditor\s+\{/.test(item));
-  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-  while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
-  lines.push("", line);
+  while (lines.length && !lines[lines.length-1].trim()) lines.pop();
+  let machineStart = lines.length;
+  while (machineStart > 0 && /^\s*\/\/\s*@(key|tempo|text)\b/i.test(lines[machineStart-1])) machineStart--;
+  const machine = lines.splice(machineStart);
+  while (lines.length && !lines[lines.length-1].trim()) lines.pop();
+  lines.push("", line, ...machine);
   return lines.join("\n") + "\n";
 }
 
@@ -10365,15 +10822,20 @@ export function notationAnnotationsFromScore(
       }
     });
   }));
-  const persistedTuplets = new Set<Tuplet>();
+  const explicitMemberTies = score.parts.map(part => partNeedsExplicitNoteTies(part, false));
+  const slicedTupletsByMeasure = new Map<number, Set<Tuplet>>();
+  const independentTupletsByMeasure = new Map<number, Set<Tuplet>>();
   score.parts.forEach((part, partIndex) => part.measures.forEach((measure) => {
+    const persistedTuplets = new Set<Tuplet>();
     measure.entries.forEach((entry) => {
       if (!(entry instanceof Chord)) return;
       for (const note of entry.notes) {
         const tuplet = note.tuplet;
         if (!tuplet || tuplet.ornamentProxy || persistedTuplets.has(tuplet)) continue;
-        const first = tuplet.first.chord;
-        const members = tuplet.memberChords();
+        const allMembers = tuplet.memberChords();
+        const members = allMembers.filter(chord => chord.measure === measure);
+        const first = members[0]!, last = members[members.length - 1]!;
+        const crossesBar = tuplet.first.chord.measure !== tuplet.last.chord.measure;
         const intrinsicUnit = intrinsicNotation?.noteDivision
           ? 4 / intrinsicNotation.noteDivision : 0;
         const intrinsicGlyphUnit = intrinsicNotation
@@ -10386,18 +10848,53 @@ export function notationAnnotationsFromScore(
         const needsIntrinsicTiming = intrinsicUnit > 1e-9 && !intrinsicTupletSpelling(
           members, intrinsicUnit, intrinsicGlyphUnit,
         );
-        const hasOutsideContinuation = intrinsicUnit > 1e-9
-          && tuplet.last.tieNext !== null && !members.includes(tuplet.last.tieNext.chord);
-        if (tuplet.scope !== "voice" && !members.some((chord) => chord.transparentContinuation)
-          && !needsIntrinsicTiming && !hasOutsideContinuation) continue;
-        persistedTuplets.add(tuplet);
-        const actualEnd = tuplet.actualEnd
-          ?? members.reduce((latest, chord) => {
-            const end = chord.position.plus(chord.duration ?? new Fraction(0));
-            return end.compareTo(latest) > 0 ? end : latest;
-          }, first.position);
+        // Persist a single release only while every note continues into the
+        // same complete chord. A partial tie (or a repeated attack) must never
+        // lengthen the other pitches. Traverse real tie links across measures,
+        // but leave a following independently written Tuplet to its own owner.
+        const outsideTails = new Set<Chord>();
+        let tailChord = last;
+        while (last === tuplet.last.chord && !tailChord.rest && tailChord.notes.length > 0) {
+          const nextNotes = tailChord.notes.map((member) => member.tieNext);
+          const nextChord = nextNotes[0]?.chord;
+          if (!nextChord || members.includes(nextChord) || outsideTails.has(nextChord)
+            || nextChord.rest || nextChord.notes.length !== tailChord.notes.length
+            || nextChord.notes.some((member) => member.tuplet && member.tuplet !== tuplet)
+            || nextNotes.some((next, index) => !next || next.chord !== nextChord
+              || next.tiePrev !== tailChord.notes[index]
+              || next.pitch !== tailChord.notes[index]!.pitch)
+            || new Set(nextNotes).size !== nextChord.notes.length) break;
+          outsideTails.add(nextChord);
+          tailChord = nextChord;
+        }
+        const hasOutsideContinuation = outsideTails.size > 0
+          || intrinsicUnit > 1e-9 && tuplet.last.tieNext !== null
+            && !members.includes(tuplet.last.tieNext.chord);
+        const actualEnd = last.position.plus(last.duration ?? new Fraction(0));
         const beat = measure.time.beatType === 8 && measure.time.beats >= 6
           && measure.time.beats % 3 === 0 ? 1.5 : 4 / measure.time.beatType;
+        let slicedTuplets = slicedTupletsByMeasure.get(measure.index);
+        if (!slicedTuplets) {
+          slicedTuplets = crossBeatTuplets(score.parts.map((item) => item.measures[measure.index]), beat);
+          slicedTupletsByMeasure.set(measure.index, slicedTuplets);
+        }
+        const crossesBeat = slicedTuplets.has(tuplet);
+        let independentTuplets = independentTupletsByMeasure.get(measure.index);
+        if (!independentTuplets) {
+          independentTuplets = independentlyTimedTuplets(score.parts.map((item) => item.measures[measure.index]));
+          independentTupletsByMeasure.set(measure.index, independentTuplets);
+        }
+        const voiceScoped = tuplet.scope === "voice" || independentTuplets.has(tuplet);
+        if (!voiceScoped && !members.some((chord) => chord.transparentContinuation)
+          && !needsIntrinsicTiming && !hasOutsideContinuation && !crossesBeat
+          && tuplet.ratioNumerator === 3 && tuplet.ratioDenominator === 2) continue;
+        persistedTuplets.add(tuplet);
+        const memberContinuations = members.map((chord) => chord.transparentContinuation
+          || crossesBeat && !chord.rest && chord.notes.length > 0
+            && chord.notes.every((note) => note.tieEnd && note.tiePrev !== null));
+        const sustainEnd = tailChord.measure.position.toFloat()
+          + tailChord.position.toFloat() + (tailChord.duration?.toFloat() ?? 0)
+          - first.measure.position.toFloat();
         const restCutoff = (Math.floor(actualEnd.toFloat() / beat + 1e-10) + 1) * beat;
         const parallelCrossesEnd = score.parts.some((otherPart, otherIndex) =>
           otherIndex !== partIndex && (otherPart.measures[measure.index]?.entries ?? []).some((candidate) =>
@@ -10406,31 +10903,42 @@ export function notationAnnotationsFromScore(
             && candidate.position.plus(candidate.duration ?? new Fraction(0)).compareTo(actualEnd) > 0));
         result.push({
           type: "triplet",
+          ...(tuplet.ratioNumerator !== 3 || tuplet.ratioDenominator !== 2
+            ? { ratioNumerator: tuplet.ratioNumerator, ratioDenominator: tuplet.ratioDenominator } : {}),
           part: tuplet.partIndex ?? partIndex,
-          voice: tuplet.voiceIndex ?? part.voiceIndex ?? partIndex + 1,
+          voice: tuplet.scope === "voice" ? tuplet.voiceIndex ?? part.voiceIndex ?? partIndex + 1 : partIndex + 1,
           measure: first.measure.index,
           offset: first.position.toFloat(),
-          scope: tuplet.scope,
+          scope: voiceScoped ? "voice" : tuplet.scope,
           end: actualEnd.toFloat(),
+          ...(crossesBeat && intrinsicUnit <= intrinsicGlyphUnit + 1e-8
+            ? { beatSlices: true } : {}),
+          ...(crossesBar ? { origin: { measure: tuplet.first.chord.measure.index,
+            offset: tuplet.first.chord.position.toFloat(), member: allMembers.indexOf(first) } } : {}),
+          ...(outsideTails.size > 0 && sustainEnd > actualEnd.toFloat() + 1e-8
+            ? { sustainEnd } : {}),
           members: members.map((chord) => tuplet.writtenMemberDuration(
             chord.duration ?? new Fraction(0),
           ).toFloat()),
           memberRests: members.map((chord) => chord.rest),
-          ...(members.some((chord) => chord.transparentContinuation)
-            ? { memberContinuations: members.map((chord) => chord.transparentContinuation) } : {}),
+          ...(memberContinuations.some(Boolean) ? { memberContinuations } : {}),
           restoreUnit: (tuplet.binaryRestoreUnit ?? tuplet.writtenUnit ?? new Fraction(0)).toFloat(),
           ordinary: score.parts.flatMap((parallelPart, parallelIndex) =>
             (parallelPart.measures[measure.index]?.entries ?? []).flatMap((entry): SlashOrdinaryTiming[] => {
-              if (!(entry instanceof Chord) || entry.generatedTimingContinuation
+              if (!(entry instanceof Chord) || entry.generatedTimingContinuation && !outsideTails.has(entry)
                 || entry.notes.some((note) => note.tuplet)
                 || entry.position.compareTo(first.position) < 0
                 || !entry.duration) return [];
-              const followingRest = parallelIndex === partIndex && parallelCrossesEnd
+              const followingRest = parallelIndex === partIndex && (parallelCrossesEnd || crossesBeat)
                 && entry.rest && entry.position.compareTo(actualEnd) >= 0
                 && entry.position.toFloat() < restCutoff - 1e-8;
-              if (entry.position.compareTo(actualEnd) >= 0 && !followingRest) return [];
+              const followingTie = voiceScoped && parallelIndex === partIndex && outsideTails.has(entry);
+              if (entry.position.compareTo(actualEnd) >= 0 && !followingRest && !followingTie) return [];
               return [{ part: parallelIndex, offset: entry.position.toFloat(),
-                duration: entry.duration.toFloat(), rest: entry.rest }];
+                duration: entry.duration.toFloat(), rest: entry.rest,
+                ...(!followingTie && !entry.rest && !explicitMemberTies[parallelIndex]
+                  && entry.notes.length > 0 && entry.notes.every(tone => tone.tiePrev !== null)
+                  ? { continuation: true } : {}) }];
             })),
         });
       }
@@ -10478,12 +10986,21 @@ export function embedSlashScoreOptionsFromScore(
   text: string,
   score: Score,
   options: SlashScoreOptions,
+  generatedSharedText?: string,
 ): string {
+  // A generated shared ruler may declare a finer duration glyph than the
+  // caller's base division. Preserve the body's own declaration in the
+  // footer, where settings otherwise replace the entire symbol table.
+  const bodyMappings = readDirectives(stripSlashScoreOptions(text)).mappings;
+  if (bodyMappings && Object.keys(bodyMappings).some(symbol => !(symbol in options.symbolDurations))) {
+    options = { ...options, symbolDurations: { ...bodyMappings, ...options.symbolDurations }, multiDurationSymbols: true };
+  }
   const annotations = notationAnnotationsFromScore(score, options);
   const rows = sourceLines(text, options.kind).score;
   for (const annotation of annotations) {
-    if (annotation.type !== "triplet" || annotation.end === undefined
-      || options.wholeMeasureGroups) continue;
+    if (annotation.type !== "triplet" || annotation.end === undefined) continue;
+    if (options.wholeMeasureGroups && !annotation.origin) delete annotation.beatSlices;
+    if (options.wholeMeasureGroups) continue;
     const measure = score.parts[annotation.part]?.measures[annotation.measure];
     if (!measure) continue;
     const beat = measure.time.beatType === 8 && measure.time.beats >= 6
@@ -10496,6 +11013,7 @@ export function embedSlashScoreOptionsFromScore(
     if (groups.slice(first, last + 1).length === last - first + 1
       && groups.slice(first, last + 1).every((group) => delimiters.some((spec) =>
         group.includes(spec.open) && group.includes(spec.close)))) annotation.beatSlices = true;
+    else delete annotation.beatSlices;
   }
   // A shorter voice-owned group inside a sliced long group uses those same
   // printed beat slices even if it never crosses a slash itself.
@@ -10504,10 +11022,15 @@ export function embedSlashScoreOptionsFromScore(
     .sort((a, b) => a.measure - b.measure || a.offset - b.offset);
   for (let first = 0; first < tuplets.length;) {
     let end = tuplets[first]!.end!;
+    const measure = score.parts[tuplets[first]!.part]?.measures[tuplets[first]!.measure];
+    const beat = measure && measure.time.beatType === 8 && measure.time.beats >= 6
+      && measure.time.beats % 3 === 0 ? 1.5 : 4 / (measure?.time.beatType ?? 4);
     let sliced = tuplets[first]!.beatSlices === true;
     let next = first + 1;
     while (next < tuplets.length && tuplets[next]!.measure === tuplets[first]!.measure
-      && tuplets[next]!.offset < end - 1e-8) {
+      && (tuplets[next]!.offset < end - 1e-8
+        || Math.abs(tuplets[next]!.offset - end) < 1e-8
+          && Math.abs(end / beat - Math.round(end / beat)) > 1e-8)) {
       end = Math.max(end, tuplets[next]!.end!);
       sliced ||= tuplets[next]!.beatSlices === true;
       next++;
@@ -10519,7 +11042,7 @@ export function embedSlashScoreOptionsFromScore(
     ...options,
     headerTypography: normalizeHeaderTypography(score.headerTypography),
     annotations,
-  });
+  }, usesSlashSharedGrid(text) ? createGridBinding(text, score, options, generatedSharedText) : undefined);
   // Keep all machine directives together with the metadata header.  Older
   // versions inserted them beside the affected measure, which made a TXT
   // file hard to read and caused the directives to be mistaken for score
@@ -10791,3 +11314,10 @@ function compactSlashGroupMode(mode: SlashGroupMode): "n" | "c" | "g" | "s" | "a
 export function slashChordToken(chord: Chord, kind: SlashScoreKind): string {
   return chordToken(chord, kind);
 }
+
+// Shared-grid notation reuses the same key, pitch, delimiter and glyph tables
+// as legacy TXT. Both readers see identical keyboard/number spellings.
+export { pitchAt as slashGridPitchAt, slashGraceNote as slashGridNote,
+  setSlashWrittenDuration as slashGridSpelling, effectiveMappings as slashGridMappings,
+  slashContainerAt as slashGridContainerAt, delimiterFor as slashGridDelimiter, scoreFifthsAt as slashGridKey,
+  slashDelimiterSpecs as slashGridDelimiterSpecs, ornamentNeighbour as slashGridNeighbour };

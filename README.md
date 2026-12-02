@@ -64,7 +64,7 @@ An open-source jianpu editor, MIDI converter, and score typesetter for Genshin m
 
 仓库和发行包**不分发 SF2 文件**，但程序完整支持 SF2 播放：
 
-1. 桌面版打开「选项 → 播放音源（SF2）」。
+1. 在桌面版右上角打开「设置」，切到「播放」分页。
 2. 点击「打开音源文件夹」。
 3. 放入 `.sf2` 文件。
 4. 返回程序点击「刷新音源」，然后选择音色。
@@ -108,6 +108,10 @@ npm run tauri dev
 ```
 
 Windows 用户也可以双击根目录的 `启动网页端.cmd` 启动网页端开发服务器。
+
+网页和桌面应用使用同一套界面。按 `Ctrl+K`（macOS 为 `⌘K`）搜索编辑命令或打开示例。工具栏可切换简谱、五线谱和对照视图。设置、乐谱和排版面板分别记住上次使用的分页。
+
+界面优先使用已安装的 SDK_SC_Web 字体。具有相应授权时，也可将 `SDK_SC_Web.woff2` 放在 `src/assets/fonts/` 后重新构建。缺少该字体时界面使用系统字体，谱面测量与导出的字体由乐谱设置控制。
 
 ### 示例文件
 
@@ -187,7 +191,7 @@ when needed; both views stay in sync, and notes can be edited on the score.
 The repository and release packages **do not distribute SF2 files**. SF2 playback is supported through user-provided
 files:
 
-1. In the desktop app, open **Options → Playback source (SF2)**.
+1. In the desktop app, open **Settings** in the upper-right corner and select **Playback**.
 2. Select **Open SoundFont folder**.
 3. Add an `.sf2` file.
 4. Refresh the catalog and select the instrument.

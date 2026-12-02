@@ -38,7 +38,7 @@ function diagnostic(messages: string[], message: string): void {
 interface Binding { measure: number; row: number; event: number; pitch: number; grace: boolean }
 interface DrawEvent { model: StaffEvent; note: StaveNote; grace: GraceNote[]; binding: Omit<Binding, "pitch" | "grace"> }
 interface MeasureDrawing { voices: Voice[]; staves: Stave[]; events: DrawEvent[]; beams: Beam[]; tuplets: Tuplet[]; formatter: Formatter }
-interface SystemLayout { measures: number[]; widths: number[]; offsets: number[]; scale: number; musicScale: number; contentScale: number; contentWidth: number; y: number; height: number; page: number; key: string }
+interface SystemLayout { measures: number[]; widths: number[]; offsets: number[]; indent: number; labelFontSize: number; scale: number; musicScale: number; contentScale: number; contentWidth: number; y: number; height: number; page: number; key: string }
 interface SystemTemplate { svg: SVGSVGElement; bindings: Binding[]; inputSpans: StaffInputSpan[] }
 interface Anchor { x: number; y: number; left: number; right: number; top: number; bottom: number; staff: number; stem: number; chordLeft?: number; chordRight?: number }
 interface CurveObstacle { left: number; right: number; top: number; bottom: number; staff: number }
@@ -210,7 +210,9 @@ function buildMeasure(model: StaffModel, measure: StaffMeasure, measureIndex: nu
   const events: DrawEvent[] = [];
   const beams: Beam[] = [];
   const tuplets: Tuplet[] = [];
-  const formatter = new Formatter();
+  // Independent binary and tuplet lanes may need more than VexFlow's five
+  // default justification passes to bring the final columns inside the stave.
+  const formatter = new Formatter({ maxIterations: 32 });
   const previous = model.measures[measureIndex - 1];
   const staves = model.staves.map((definition, rowIndex) => {
     const stave = new Stave(x, y + (offsets?.[rowIndex] ?? rowIndex * STAFF_DISTANCE * notationScale), width,
@@ -317,6 +319,49 @@ function buildMeasure(model: StaffModel, measure: StaffMeasure, measureIndex: nu
   return { voices, staves, events, beams, tuplets, formatter };
 }
 
+/** Keep the formatter's preferred spacing when it fits. Its iterative spacing
+ * can overshoot for dense, interleaved rhythms, even above its minimum width.
+ * In that case, start from VexFlow's collision-free minimum tick positions and
+ * distribute only the unused width by musical time. Shared tick contexts keep
+ * simultaneous notes aligned; glyphs, modifiers, beams and rhythms are intact.
+ */
+function formatMeasure(drawing: MeasureDrawing, musicScale: number, context: SVGContext): void {
+  const noteStart = Math.max(...drawing.staves.map(stave => stave.getNoteStartX()));
+  const noteEnd = Math.min(...drawing.staves.map(stave => stave.getNoteEndX()));
+  const width = Math.max(20, noteEnd - noteStart - Stave.defaultPadding - Math.max(8 * musicScale, 2));
+  drawing.formatter.format(drawing.voices, width, { context });
+  const range = (): { left: number; right: number } => {
+    const ticks = drawing.formatter.getTickContexts()?.array ?? [];
+    return {
+      left: Math.min(0, ...ticks.map(tick => tick.getX() - tick.getMetrics().totalLeftPx)),
+      right: Math.max(0, ...ticks.map(tick => {
+        const metrics = tick.getMetrics();
+        return tick.getX() + metrics.notePx + metrics.totalRightPx;
+      })),
+    };
+  };
+  const preferred = range();
+  if (Number.isFinite(preferred.right) && preferred.left >= -.01 && preferred.right <= width + .01) return;
+
+  drawing.formatter.format(drawing.voices, 0, { context });
+  const minimum = range();
+  const ticks = drawing.formatter.getTickContexts();
+  if (!ticks?.list.length) return;
+  // widthFor reserves this minimum before line breaking and uniform system
+  // scaling. Never compress glyphs into one another to conceal an overflow.
+  if (!Number.isFinite(minimum.right) || minimum.right > width + .01) {
+    throw new Error(`Staff measure needs ${minimum.right.toFixed(2)}px, only ${width.toFixed(2)}px available`);
+  }
+  const spare = Math.max(0, width - minimum.right);
+  const firstTick = ticks.list[0], lastTick = ticks.list[ticks.list.length - 1];
+  for (const tick of ticks.list) {
+    const item = ticks.map[tick];
+    const progress = lastTick === firstTick ? 0 : (tick - firstTick) / (lastTick - firstTick);
+    item.setX(item.getX() + spare * progress);
+    for (const centered of item.getCenterAlignedTickables()) centered.setCenterXShift(width / 2 - item.getX());
+  }
+}
+
 function widthFor(model: StaffModel, measure: StaffMeasure, index: number, diagnostics: string[], notationScale: number, contentScale: number): number {
   const previous = model.measures[index - 1];
   const tiedChords = measure.rows.flatMap(row => row.events.filter(event => chordTieStarts(model).has(event.id)).map(event => event.id));
@@ -324,10 +369,14 @@ function widthFor(model: StaffModel, measure: StaffMeasure, index: number, diagn
   const cached = widthsCache.get(key);
   if (cached !== undefined) return cached;
   const drawing = buildMeasure(model, measure, index, 0, 0, CONTENT_WIDTH, true, diagnostics, notationScale, contentScale);
-  const minimum = drawing.formatter.preCalculateMinTotalWidth(drawing.voices);
+  const estimatedMinimum = drawing.formatter.preCalculateMinTotalWidth(drawing.voices);
+  drawing.formatter.format(drawing.voices, 0);
+  const minimum = Math.max(estimatedMinimum, drawing.formatter.getMinTotalWidth());
   const modifiers = Math.max(...drawing.staves.map((stave) => stave.getNoteStartX()));
-  // Extra horizontal room prevents lyrics and accidentals colliding at barlines.
-  return remember(widthsCache, key, Math.max(140 * notationScale, minimum + modifiers + 28 * notationScale), 512);
+  // Reserve the actual formatted minimum, VexFlow's fixed stave padding and
+  // the barline corridor before fitting a system to the physical page.
+  return remember(widthsCache, key, Math.max(140 * notationScale,
+    minimum + modifiers + Stave.defaultPadding + Math.max(16 * notationScale, 6)), 512);
 }
 
 function systemGeometry(model: StaffModel, measures: number[], notationScale: number, contentScale: number): { offsets: number[]; height: number } {
@@ -528,21 +577,38 @@ function pathCurves(svg: SVGElement, spans: CurveSpan[], slur: boolean, obstacle
   }
 }
 
-function instrumentLabel(svg: SVGElement, text: string, baseline: number, rightEdge: number, contentScale: number): void {
-  const lines: string[] = [];
-  let line = "";
-  const measure = svgText(svg, "", 0, 0, 13 * contentScale);
-  for (const character of [...text]) {
-    measure.textContent = line + character;
-    if (line && measure.getComputedTextLength() > rightEdge - 8 * contentScale) { lines.push(line); line = character; }
-    else line += character;
-  }
-  measure.remove();
-  if (line) lines.push(line);
-  lines.forEach((part, index) => {
-    const label = svgText(svg, part, rightEdge, baseline + (index - (lines.length - 1) / 2) * 15 * contentScale, 13 * contentScale);
-    label.setAttribute("text-anchor", "end");
-    label.setAttribute("data-staff-prose", "instrument");
+function firstInstrumentName(model: StaffModel): string {
+  const first = model.staves[0]?.label ?? "";
+  const text = model.score.piano && model.staves.length === 2
+    ? model.score.instrumentName || (first === model.staves[1].label ? first : "钢琴") : first;
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function instrumentLabel(svg: SVGElement, text: string, baseline: number, fontSize: number): SVGTextElement {
+  const label = svgText(svg, text, MARGIN, baseline, fontSize);
+  label.setAttribute("text-anchor", "start");
+  // Align actual text ink with the following systems' left staff edge.
+  label.setAttribute("x", String(MARGIN - (label.getBBox().x - MARGIN)));
+  label.setAttribute("data-staff-prose", "instrument");
+  return label;
+}
+
+function firstSystemLabel(model: StaffModel, contentScale: number, musicScale: number, contentWidth: number): { indent: number; fontSize: number } {
+  const name = firstInstrumentName(model);
+  let fontSize = 13 * contentScale;
+  if (!name) return { indent: 0, fontSize };
+  const host = document.createElement("div");
+  const svg = document.createElementNS(SVG_NS, "svg"); host.appendChild(svg);
+  return withMountedSvg(host, () => {
+    const label = instrumentLabel(svg, name, 0, fontSize);
+    const connectorWidth = model.staves.length > 1 ? 14 * musicScale : 0;
+    const gap = Math.min(connectorWidth + 10 * contentScale, contentWidth * .2);
+    const nameWidth = Math.max(1, contentWidth - Math.min(120 * musicScale, contentWidth / 2) - gap);
+    if (label.getBBox().width > nameWidth) {
+      fontSize *= nameWidth / label.getBBox().width;
+      label.setAttribute("font-size", String(fontSize));
+    }
+    return { indent: label.getBBox().width + gap, fontSize };
   });
 }
 
@@ -609,7 +675,7 @@ function renderSystem(model: StaffModel, layout: SystemLayout, diagnostics: stri
   const leftEdges: number[] = [];
   const directions: Array<{ elements: SVGTextElement[]; staff: number; staffTop: number }> = [];
   withMountedSvg(host, () => {
-    let x = MARGIN;
+    let x = MARGIN + layout.indent;
     layout.measures.forEach((measureIndex, column) => {
       const measure = model.measures[measureIndex];
       const drawing = buildMeasure(model, measure, measureIndex, x, 20 * layout.musicScale, layout.widths[column], column === 0,
@@ -619,23 +685,19 @@ function renderSystem(model: StaffModel, layout: SystemLayout, diagnostics: stri
         leftEdges[index] = stave.getNoteStartX() - 25 * layout.musicScale;
       });
       if (measureIndex === 0 && model.score.piano && drawing.staves.length === 2) {
-        const first = model.staves[0].label;
-        const second = model.staves[1].label;
-        const shared = model.score.instrumentName || (first === second ? first : "钢琴");
+        const shared = firstInstrumentName(model);
         const middle = (drawing.staves[0].getYForLine(2) + drawing.staves[1].getYForLine(2)) / 2 + 4 * layout.contentScale;
-        // Keep the physical label gutter inside the fixed page margin. At 200%,
-        // scaling the gutter too would leave less than one full CJK glyph.
-        if (shared) instrumentLabel(svg, shared, middle, MARGIN - 24, layout.contentScale);
+        if (shared) instrumentLabel(svg, shared, middle, layout.labelFontSize);
       } else if (measureIndex === 0 && model.staves[0]?.label) {
-        instrumentLabel(svg, model.staves[0].label, drawing.staves[0].getYForLine(2) + 4 * layout.contentScale,
-          MARGIN - 8, layout.contentScale);
+        instrumentLabel(svg, firstInstrumentName(model), drawing.staves[0].getYForLine(2) + 4 * layout.contentScale,
+          layout.labelFontSize);
       }
       if (column === 0 && drawing.staves.length > 1) {
         drawStaffConnectors(drawing.staves, model.score.piano, context, layout.musicScale);
       }
       const noteStart = Math.max(...drawing.staves.map((stave) => stave.getNoteStartX()));
       const noteEnd = Math.min(...drawing.staves.map((stave) => stave.getNoteEndX()));
-      drawing.formatter.format(drawing.voices, Math.max(20, noteEnd - noteStart - 12), { context });
+      formatMeasure(drawing, layout.musicScale, context);
       drawing.voices.forEach((voice) => voice.draw(context));
       drawing.beams.forEach((beam) => beam.setContext(context).draw());
       drawing.tuplets.forEach((tuplet) => tuplet.setContext(context).draw());
@@ -952,7 +1014,8 @@ class PreviewDocument implements StaffPreviewDocument {
       // compression for an overfull measure.
       for (const text of [...group.querySelectorAll<SVGTextElement>("[data-staff-prose]")]) {
         const x = Number(text.getAttribute("x")); const y = Number(text.getAttribute("y"));
-        text.setAttribute("x", String(MARGIN * (1 - layout.scale) + x * layout.scale));
+        text.setAttribute("x", String(text.getAttribute("data-staff-prose") === "instrument"
+          ? x : MARGIN * (1 - layout.scale) + x * layout.scale));
         text.setAttribute("y", String(layout.y + y * layout.scale));
         if (text.hasAttribute("data-staff-prose-size")) text.setAttribute("font-size", text.getAttribute("data-staff-prose-size")!);
         text.setAttribute("data-staff-system", String(layout.measures[0]));
@@ -989,6 +1052,8 @@ export async function prepareStaffPreview(snapshot: StaffPreviewSnapshot, _previ
   const notationScale = Math.max(0.5, Math.min(1.5, snapshot.engravingStyle?.notationScale ?? A4_NOTATION_SCALE));
   const contentScale = Math.max(0.25, Math.min(2, snapshot.engravingStyle?.contentScale ?? 1));
   const musicScale = notationScale * contentScale * STAFF_MUSIC_SCALE;
+  const labelLayout = firstSystemLabel(model, contentScale, musicScale, contentWidth);
+  const labelIndent = labelLayout.indent;
   const diagnostics = [...model.diagnostics];
   for (const measure of model.measures) for (const row of measure.rows) for (const event of row.events)
     for (const type of event.ornaments) if (!ORNAMENT_CODES[type]) diagnostic(diagnostics, `装饰音 ${type} 无法显示（${event.id}）`);
@@ -1007,29 +1072,34 @@ export async function prepareStaffPreview(snapshot: StaffPreviewSnapshot, _previ
   const flush = () => {
     if (!current.length) return;
     const { offsets, height: naturalHeight } = systemGeometry(model, current, musicScale, contentScale);
-    const scale = Math.min(1, contentWidth / total);
+    const physicalIndent = current[0] === 0 ? labelIndent : 0;
+    // Prose is not compressed with dense music. Reserve its physical width
+    // first, then scale only the remaining musical area into the page.
+    const scale = Math.min(1, (contentWidth - physicalIndent) / total);
+    const indent = physicalIndent / scale;
     const height = naturalHeight * scale;
     const contentBottom = Math.min(pageHeight - MARGIN, pageHeight - 48 * contentScale);
     if (y + height > contentBottom && systems.length) { page++; y = MARGIN; }
-    const ratio = contentWidth / total;
-    const allocated = current.map((index) => widths[index] * ratio / scale);
+    const ratio = (contentWidth / scale - indent) / total;
+    const allocated = current.map((index) => widths[index] * ratio);
     const previous = model.measures[current[0] - 1];
     const next = model.measures[current[current.length - 1] + 1];
     const boundaries = { previous: previous ? { key: previous.key, time: previous.time, volta: previous.volta } : null, nextVolta: next?.volta ?? null };
     const key = JSON.stringify([current, allocated.map((width) => Math.round(width * 100) / 100), scale,
-      musicScale, contentScale, contentWidth, offsets, model.staves, current.map((index) => model.measures[index].signature),
+      musicScale, contentScale, contentWidth, indent, labelLayout.fontSize, offsets, model.staves, current.map((index) => model.measures[index].signature),
       snapshot.engravingStyle?.rhythmGuideEnabled, snapshot.engravingStyle?.rhythmGuideMode,
       snapshot.engravingStyle?.rhythmGuideDivision, snapshot.engravingStyle?.rhythmGuideDotted,
       boundaries, linkShape(model, current), model.score.piano, model.score.instrumentName,
       current[0] === 0 ? model.score.tempoBpm : null]);
-    systems.push({ measures: current, widths: allocated, offsets, scale, musicScale, contentScale, contentWidth, y, height, page, key });
+    systems.push({ measures: current, widths: allocated, offsets, indent, labelFontSize: labelLayout.fontSize, scale, musicScale, contentScale, contentWidth, y, height, page, key });
     y += height; current = []; total = 0;
   };
   model.measures.forEach((measure, index) => {
     if (current.length && (measure.newPage || measure.newSystem || current.length >= MAX_SYSTEM_MEASURES
-      || total + widths[index] > contentWidth)) flush();
+      || total + widths[index] + (current[0] === 0 ? labelIndent : 0) > contentWidth)) flush();
     if (measure.newPage && systems.length && y !== MARGIN) { page++; y = MARGIN; }
-    if (widths[index] > contentWidth) diagnostics.push(`第 ${index + 1} 小节音符过密；已单独排一行并缩小至 ${Math.round(contentWidth / widths[index] * 100)}%，完整显示全部音符。`);
+    const minimumWidth = widths[index] + (index === 0 ? labelIndent : 0);
+    if (minimumWidth > contentWidth) diagnostics.push(`第 ${index + 1} 小节音符过密；已单独排一行并缩小至 ${Math.round((contentWidth - (index === 0 ? labelIndent : 0)) / widths[index] * 100)}%，完整显示全部音符。`);
     current.push(index); total += widths[index];
   });
   flush(); abortStaffPreview(signal);

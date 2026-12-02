@@ -94,3 +94,22 @@ export class Fraction {
 export function toFraction(s: string): Fraction {
   return Fraction.fromString(s);
 }
+
+/** Recover a rational value after floating-point notation or playback calculations. */
+export function approximateFraction(value: number): Fraction {
+  if (!Number.isFinite(value)) throw new Error("SCORE_FRACTION_NONFINITE");
+  const sign = Math.sign(value);
+  const target = Math.abs(value);
+  let remainder = target;
+  let p = 1, q = 0, previousP = 0, previousQ = 1;
+  for (;;) {
+    const whole = Math.floor(remainder);
+    const numerator = whole * p + previousP, denominator = whole * q + previousQ;
+    if (denominator > 1_000_000 || !Number.isSafeInteger(numerator)) break;
+    previousP = p; previousQ = q;
+    p = numerator; q = denominator;
+    if (Math.abs(p / q - target) < 1e-9) break;
+    remainder = 1 / (remainder - whole);
+  }
+  return new Fraction(sign * p, q || 1);
+}

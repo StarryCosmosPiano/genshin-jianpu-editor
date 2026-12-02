@@ -1,0 +1,5 @@
+scripts/release.sh text eol=lf
+delivery/start-unix.sh text eol=lf
+
+# Preserve the vendor files covered by the Windows runtime SHA-256 manifest.
+native-deps/windows-x64/*/** -text

@@ -77,3 +77,17 @@ SoundFont 的能力。
 This repository and its release packages do not include Genshin Impact audio
 or any third-party SF2 file. The application only provides support for loading
 user-supplied SoundFonts.
+
+## Windows native runtime dependencies
+
+- ONNX Runtime: Microsoft official release 1.24.2, MIT License; distribution
+  includes the original LICENSE, ThirdPartyNotices.txt and Privacy.md.
+- Microsoft Visual C++ Runtime: version 14.44.35211, original Microsoft
+  redistributable license terms; four required x64 DLLs are distributed next
+  to the application executable with English and Simplified Chinese licenses.
+- Source URLs and SHA256 checksums: `native-deps/windows-x64/manifest.json`.
+- Runtime and license mappings: `src-tauri/tauri.windows.conf.json`.
+- Full Bravura font license: `native-deps/licenses/Bravura-OFL.txt`.
+
+这些第三方运行库和字体遵循各自许可，不属于项目 MIT 许可证的覆盖范围。
+These runtime libraries and fonts retain their own license terms.

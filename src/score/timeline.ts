@@ -496,12 +496,12 @@ export function buildTimeline(score: Score, options?: TimelineOptions): Timeline
             }
             const timed = {
               t0: attack,
-              t1: Math.max(attack + 1 / 128, t1),
+              t1: t1 > attack ? t1 : attack + 1 / 128,
               pitch: nt.pitch,
               part: pi,
               chord: ent,
               sourceNote: nt,
-              sourceSegments: [{ note: nt, t0: attack, t1: Math.max(attack + 1 / 128, t1) }],
+              sourceSegments: [{ note: nt, t0: attack, t1: t1 > attack ? t1 : attack + 1 / 128 }],
             };
             notes.push(timed);
             tiedNotes.set(nt, timed);

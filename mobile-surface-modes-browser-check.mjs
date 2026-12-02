@@ -54,8 +54,11 @@ async function inputStaff(letter, octave, accidental, pitch) {
   }))), untouched, `${letter}, octave ${octave}, accidental ${accidental} preserves unselected pitches and rhythm`);
 }
 try {
-  await page.goto(process.env.MOBILE_TEST_URL ?? server.resolvedUrls.local[0], { waitUntil: "networkidle" });
-  await page.waitForFunction(() => window.__app?.executeScoreCommand && document.querySelector("#mobile-surface-select"));
+  await page.goto(process.env.MOBILE_TEST_URL ?? server.resolvedUrls.local[0], { waitUntil: "commit" });
+  await page.waitForFunction(
+    () => window.__app?.getScoreEditorState().ready && document.querySelector("#mobile-surface-select"),
+    undefined, { timeout: 45000 },
+  );
   await page.evaluate(() => {
     document.getElementById("btn-midi-input").addEventListener("click", event => {
       event.stopImmediatePropagation();

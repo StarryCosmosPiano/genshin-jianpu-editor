@@ -49,13 +49,13 @@ function divisionSelect(value: SlashDurationDivision | null): HTMLSelectElement 
   select.append(option("", "留空（不作为时值）", value === null));
   for (const division of DIVISIONS) select.append(option(String(division), `${division} 分音符`, value === division));
   // Preserve a generated fine value without adding it to new MIDI/grid choices.
-  if (value === 128) select.append(option("128", "128 分音符", true));
+  if (value !== null && !DIVISIONS.includes(value)) select.append(option(String(value), `${value} 分音符`, true));
   return select;
 }
 
 function selectedDivision(select: HTMLSelectElement): SlashDurationDivision | null {
   const value = parseInt(select.value, 10);
-  return value === 128 || DIVISIONS.includes(value as SlashDurationDivision) ? value as SlashDurationDivision : null;
+  return value === 128 || value === 256 || DIVISIONS.includes(value as SlashDurationDivision) ? value as SlashDurationDivision : null;
 }
 
 function groupModeSelect(value: SlashGroupMode): HTMLSelectElement {

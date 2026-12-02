@@ -95,7 +95,7 @@ try {
   check("exact beat and written pitch select the existing note without insertion", await page.evaluate(() => window.__app.getStaffSelectionState().primary?.pitch === 64 && window.__app.getStaffSelectionState().notes.length === 1) && await page.evaluate(() => window.__app.getText()) === sourceBeforeExact);
   check("exact selected note in N auditions its exact pitch", JSON.stringify(await heard()) === "[64]");
   check("selected real notes use light purple", await page.evaluate(() => {
-    const selected = document.querySelector("#staff-pages .staff-selected"); return selected && getComputedStyle(selected).fill === "rgb(201, 182, 228)";
+    const selected = document.querySelector("#staff-pages .staff-selected"); return selected && getComputedStyle(selected).fill === "rgb(169, 141, 212)";
   }));
   check("hover and keyboard ghost leave exact selected real note visibly light purple", await page.locator('[data-staff-input-overlay] ellipse').count() === 0
     && await page.locator('[data-staff-input-column="cursor"]').count() === 1 && await page.locator('[data-staff-input-column="hover"]').count() === 0);

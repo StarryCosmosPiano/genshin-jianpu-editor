@@ -94,7 +94,7 @@ async function verifyDesktopProtocol() {
     check('desktop protocol: history entry is available', !await native.locator('#btn-backup-history').evaluate(element => element.hidden));
     check('desktop protocol: automatic backup defaults disabled', await native.evaluate(() => !window.__app.autoBackupPreferences.enabled));
     await native.locator('#btn-options').click();
-    await native.getByText('自动保存与恢复历史', { exact: true }).click();
+    await native.getByRole('tab', { name: '启动与保存', exact: true }).click();
     await native.getByLabel('开启自动保存', { exact: true }).check();
     check('desktop protocol: settings show the default 2 minutes and 10 versions',
       await native.getByLabel('自动保存间隔（分钟）', { exact: true }).inputValue() === '2'
@@ -319,7 +319,7 @@ try {
   check('cancelled import preserves source and dirty baseline', await currentText() === beforeImport && await dirty());
   check('cancelled import keeps the original source path', await page.evaluate(() => window.__app.filePath === null && window.__app._suggestedSavePath === 'original.jpwabc'));
   await page.locator('#btn-options').click();
-  await page.getByText('自动保存与恢复历史', { exact: true }).click();
+  await page.getByRole('tab', { name: '启动与保存', exact: true }).click();
   check('web backup settings explain the desktop boundary', (await page.locator('.options-box').textContent()).includes('仅用于桌面版'));
   await mkdir(join(process.cwd(), 'artifacts', 'save-backup'), { recursive: true });
   await page.screenshot({ path: join(process.cwd(), 'artifacts', 'save-backup', 'web-settings.png') });

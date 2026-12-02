@@ -5,7 +5,7 @@ mod autosave;
 mod midi_input;
 
 /// Build usvg options with system fonts + bundled Bravura.otf embedded.
-fn build_usvg_options(app_handle: &tauri::AppHandle) -> usvg::Options {
+fn build_usvg_options(app_handle: &tauri::AppHandle) -> usvg::Options<'static> {
     let mut options = usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
     // Load bundled Bravura.otf from Tauri resources
@@ -35,72 +35,34 @@ fn merge_pdf_pages(pdfs: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
         return Ok(pdfs.into_iter().next().unwrap());
     }
 
-    // Load all source documents
-    let mut docs: Vec<Document> = pdfs
-        .iter()
-        .map(|b| Document::load_mem(b).map_err(|e| e.to_string()))
-        .collect::<Result<_, _>>()?;
-
-    // Renumber objects in each doc to avoid ID conflicts
-    let mut next_id: u32 = 1;
-    for doc in &mut docs {
-        doc.renumber_objects_with(next_id);
-        next_id += doc.max_id + 2;
-    }
-
-    // IDs for the merged document's Pages dict and Catalog
-    let pages_id: ObjectId = (next_id, 0);
-    next_id += 1;
-    let catalog_id: ObjectId = (next_id, 0);
-    next_id += 1;
-
     let mut merged = Document::with_version("1.5");
-    let mut page_ids: Vec<ObjectId> = Vec::new();
-
-    for doc in &docs {
-        // Get the single page's ObjectId
-        let page_oid: ObjectId = doc
-            .get_pages()
-            .get(&1)
-            .copied()
-            .ok_or("no page in source doc")?;
-        page_ids.push(page_oid);
-
-        // Find the old catalog/pages IDs to skip when copying
-        let old_catalog_id: Option<ObjectId> = doc
-            .trailer
-            .get(b"Root")
-            .ok()
-            .and_then(|r| r.as_reference().ok());
-
-        let old_pages_id: Option<ObjectId> = old_catalog_id
-            .and_then(|cid| doc.get_object(cid).ok())
-            .and_then(|obj| obj.as_dict().ok())
-            .and_then(|d| d.get(b"Pages").ok())
-            .and_then(|r| r.as_reference().ok());
-
-        // Copy all objects except old catalog and pages tree
-        for (&oid, obj) in &doc.objects {
-            let skip = Some(oid) == old_catalog_id || Some(oid) == old_pages_id;
-            if !skip {
-                merged.objects.insert(oid, obj.clone());
-            }
-        }
+    let pages_id: ObjectId = merged.new_object_id();
+    let catalog_id = merged.new_object_id();
+    let mut kids = Vec::with_capacity(pdfs.len());
+    for bytes in pdfs {
+        let mut doc = Document::load_mem(&bytes).map_err(|e| e.to_string())?;
+        if doc.get_pages().len() != 1 { return Err("expected a single-page PDF".into()); }
+        let first_id = merged.max_id.checked_add(1).ok_or("too many PDF objects")?;
+        let count = u32::try_from(doc.objects.len()).map_err(|_| "too many PDF objects")?;
+        // lopdf also needs a free object number after the last one for the xref stream.
+        first_id.checked_add(count).ok_or("too many PDF objects")?;
+        doc.renumber_objects_with(first_id);
+        let source_tree = doc.catalog().and_then(|d| d.get(b"Pages")).and_then(Object::as_reference)
+            .map_err(|e| e.to_string())?;
+        // A page may inherit Resources, MediaBox, CropBox and Rotate from its Pages ancestors.
+        // Attach the source tree intact so its actual drawing environment survives the merge.
+        doc.get_object_mut(source_tree).and_then(Object::as_dict_mut)
+            .map_err(|e| e.to_string())?.set("Parent", pages_id);
+        kids.push(Object::Reference(source_tree));
+        merged.max_id = doc.max_id;
+        if doc.version > merged.version { merged.version = doc.version; }
+        merged.objects.extend(doc.objects);
     }
 
-    // Update each page's /Parent to point to our new pages dict
-    for &page_oid in &page_ids {
-        if let Some(Object::Dictionary(dict)) = merged.objects.get_mut(&page_oid) {
-            dict.set("Parent", Object::Reference(pages_id));
-        }
-    }
-
-    // Build /Pages dictionary
-    let kids: Vec<Object> = page_ids.iter().map(|&id| Object::Reference(id)).collect();
     let mut pages_dict = lopdf::Dictionary::new();
     pages_dict.set("Type", Object::Name(b"Pages".to_vec()));
+    pages_dict.set("Count", Object::Integer(kids.len() as i64));
     pages_dict.set("Kids", Object::Array(kids));
-    pages_dict.set("Count", Object::Integer(page_ids.len() as i64));
     merged.objects.insert(pages_id, Object::Dictionary(pages_dict));
 
     // Build /Catalog
@@ -110,11 +72,113 @@ fn merge_pdf_pages(pdfs: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
     merged.objects.insert(catalog_id, Object::Dictionary(cat_dict));
 
     merged.trailer.set("Root", Object::Reference(catalog_id));
-    merged.max_id = next_id;
+    merged.prune_objects();
 
     let mut buf: Vec<u8> = Vec::new();
     merged.save_to(&mut buf).map_err(|e| e.to_string())?;
     Ok(buf)
+}
+
+#[cfg(test)]
+mod pdf_merge_tests {
+    use super::*;
+    use lopdf::{dictionary, xref::XrefType, Stream};
+    use std::collections::HashSet;
+
+    fn single_page(number: i64) -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+        let root = doc.new_object_id();
+        let pages = doc.new_object_id();
+        let contents = doc.add_object(Stream::new(dictionary! {}, format!("% page {number}\n").into_bytes()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => contents,
+            "MediaBox" => vec![0.into(), 0.into(), (590 + number).into(), (840 + number).into()],
+        });
+        doc.objects.insert(pages, dictionary! {
+            "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+        }.into());
+        doc.objects.insert(root, dictionary! { "Type" => "Catalog", "Pages" => pages }.into());
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn empty_and_single_page_exports() {
+        assert!(merge_pdf_pages(vec![]).is_err());
+        let page = single_page(1);
+        assert_eq!(merge_pdf_pages(vec![page.clone()]).unwrap(), page);
+    }
+
+    fn inherited_page(number: i64) -> Vec<u8> {
+        let mut doc = Document::with_version("1.7");
+        let root = doc.new_object_id();
+        let pages = doc.new_object_id();
+        let mark = doc.add_object(Stream::new(dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 100.into(), 80.into()],
+        }, format!("0 g 10 15 {} 20 re f\n", 10 * number).into_bytes()));
+        let content = doc.add_object(Stream::new(dictionary! {}, b"q /Mark Do Q\n".to_vec()));
+        let page = doc.add_object(dictionary! {"Type" => "Page", "Parent" => pages, "Contents" => content});
+        doc.objects.insert(pages, dictionary! {
+            "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()],
+            "MediaBox" => vec![0.into(), 0.into(), 100.into(), 80.into()],
+            "CropBox" => vec![5.into(), 5.into(), 95.into(), 75.into()],
+            "Rotate" => number * 90, "Resources" => dictionary! {"XObject" => dictionary! {"Mark" => mark}},
+        }.into());
+        doc.objects.insert(root, dictionary! {"Type" => "Catalog", "Pages" => pages}.into());
+        doc.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn inherited_page_geometry_and_drawing_resources_survive() {
+        fn inherited<'a>(doc: &'a Document, mut id: ObjectId, key: &[u8]) -> &'a Object {
+            loop {
+                let dict = doc.get_dictionary(id).unwrap();
+                if let Ok(value) = dict.get(key) { return value; }
+                id = dict.get(b"Parent").unwrap().as_reference().unwrap();
+            }
+        }
+        let merged = Document::load_mem(&merge_pdf_pages(vec![inherited_page(1), inherited_page(2)]).unwrap()).unwrap();
+        assert_eq!(merged.version, "1.7");
+        for (number, page_id) in merged.get_pages() {
+            assert_eq!(inherited(&merged, page_id, b"MediaBox").as_array().unwrap()[2].as_i64().unwrap(), 100);
+            assert_eq!(inherited(&merged, page_id, b"CropBox").as_array().unwrap()[2].as_i64().unwrap(), 95);
+            assert_eq!(inherited(&merged, page_id, b"Rotate").as_i64().unwrap(), i64::from(number) * 90);
+            assert_eq!(merged.get_page_content(page_id).unwrap(), b"q /Mark Do Q\n");
+            let resources = inherited(&merged, page_id, b"Resources").as_dict().unwrap();
+            let marks = resources.get(b"XObject").unwrap().as_dict().unwrap();
+            let mark = marks.get(b"Mark").unwrap().as_reference().unwrap();
+            let stream = merged.get_object(mark).unwrap().as_stream().unwrap();
+            assert_eq!(stream.content, format!("0 g 10 15 {} 20 re f\n", number * 10).as_bytes());
+        }
+    }
+
+    #[test]
+    fn forty_pages_keep_order_size_content_and_dense_ids() {
+        let count = 40;
+        let pages = (1..=count).map(single_page).collect();
+        let merged = Document::load_mem(&merge_pdf_pages(pages).unwrap()).unwrap();
+        let index = merged.get_pages();
+        assert_eq!(index.len(), count as usize);
+        assert!(merged.max_id <= count as u32 * 4 + 4);
+        let mut page_ids = HashSet::new();
+        let mut content_ids = HashSet::new();
+        for (number, id) in index {
+            let page = merged.get_object(id).unwrap().as_dict().unwrap();
+            assert!(page_ids.insert(id));
+            assert!(content_ids.insert(page.get(b"Contents").unwrap().as_reference().unwrap()));
+            let bounds = page.get(b"MediaBox").unwrap().as_array().unwrap();
+            assert_eq!(bounds[2].as_i64().unwrap(), 590 + i64::from(number));
+            assert_eq!(bounds[3].as_i64().unwrap(), 840 + i64::from(number));
+            assert_eq!(merged.get_page_content(id).unwrap(), format!("% page {number}\n").as_bytes());
+        }
+    }
 }
 
 #[tauri::command]
@@ -148,11 +212,13 @@ fn run_agy(args: &[&str]) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("启动 agy 失败：{e}（请确认已安装 Antigravity CLI / agy 在 PATH 中）"))?;
-    if !output.status.success() && output.stdout.is_empty() {
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let details = if stderr.trim().is_empty() { String::from_utf8_lossy(&output.stdout) } else { stderr };
         return Err(format!(
             "agy 退出码 {:?}\n{}",
             output.status.code(),
-            String::from_utf8_lossy(&output.stderr)
+            details
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -160,16 +226,48 @@ fn run_agy(args: &[&str]) -> Result<String, String> {
 
 /// 从 agy 输出里抽取 MusicXML 文档（去 markdown 围栏，截取 <score-partwise>..</score-partwise>）。
 fn extract_musicxml(stdout: &str) -> Option<String> {
-    let s = stdout.replace("```xml", "").replace("```", "");
-    let i = s.find("<score-partwise")?;
-    let j = s.rfind("</score-partwise>")?;
-    let body = &s[i..j + "</score-partwise>".len()];
-    let xml = if body.starts_with("<?xml") {
-        body.to_string()
-    } else {
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{body}")
-    };
-    Some(xml)
+    use quick_xml::{events::Event, Reader};
+    const ROOT: &str = "<score-partwise";
+    for (start, _) in stdout.match_indices(ROOT) {
+        let candidate = &stdout[start..];
+        if !candidate.as_bytes().get(ROOT.len()).is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>')) {
+            continue;
+        }
+        let mut reader = Reader::from_str(candidate);
+        match reader.read_event() {
+            Ok(Event::Start(tag)) if tag.name().as_ref() == b"score-partwise" => {
+                if reader.read_to_end(tag.name()).is_err() { continue; }
+            }
+            Ok(Event::Empty(tag)) if tag.name().as_ref() == b"score-partwise" => {}
+            _ => continue,
+        }
+        let end = usize::try_from(reader.buffer_position()).ok()?;
+        return Some(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{}", &candidate[..end]));
+    }
+    None
+}
+
+#[cfg(test)]
+mod agy_output_tests {
+    use super::extract_musicxml;
+
+    #[test]
+    fn only_a_complete_document_after_an_opening_tag_is_returned() {
+        assert!(extract_musicxml("</score-partwise>\n<score-partwise>").is_none());
+        assert!(extract_musicxml("no document").is_none());
+        let doc = "<score-partwise version=\"4.0\"><part/></score-partwise>";
+        let result = extract_musicxml(&format!("log\n```xml\n{doc}\n```\n{doc}")).unwrap();
+        assert_eq!(result, format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{doc}"));
+    }
+
+    #[test]
+    fn comments_cdata_and_literal_lyrics_are_preserved() {
+        let doc = "<score-partwise><!-- </score-partwise> --><part><text><![CDATA[```xml </score-partwise>]]></text></part></score-partwise>";
+        let result = extract_musicxml(&format!("<score-partwise-example>\n```xml\n{doc}\n```\n{doc}")).unwrap();
+        assert_eq!(result, format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{doc}"));
+        assert!(extract_musicxml("<score-partwise-typo></score-partwise>").is_none());
+        assert!(extract_musicxml("<score-partwise><part></score-partwise>").is_none());
+    }
 }
 
 /// 整页简谱图 → MusicXML（Gemini 方案）。

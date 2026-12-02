@@ -507,12 +507,40 @@ const layout = new layoutMod.Layout(28);
 layout.options.smuflMeta = smuflMeta;
 layout.fromScore(score, null, 960, 540);
 check(layout.pages.length > 0, "piano layout produced no pages");
-const [shortTieLeft, shortTieRight] = layoutMod.SlurTieBase.calcSlurPoints(
+const [shortSlurLeft, shortSlurRight] = layoutMod.SlurTieBase.calcSlurPoints(
   new Point(0, 0),
   new Point(8, 0),
 );
-check(shortTieLeft.y <= -3.9 && shortTieRight.y <= -3.9,
-  "a short tie collapsed into a visually straight segment");
+check(shortSlurLeft.y <= -3.9 && shortSlurRight.y <= -3.9,
+  "a short slur collapsed into a visually straight segment");
+
+for (const scale of [0.5, 1, 1.5]) {
+  const half = 8 * scale;
+  const shape = (curve: InstanceType<typeof layoutMod.SlurTieBase>, width: number) => {
+    curve.init(new Point(0, 0), new Point(width, 0), 3.2 * scale, 0xff000000, scale);
+    const path = curve.children[0];
+    check(path instanceof layoutMod.GraphicPath, "missing curve outline");
+    return path;
+  };
+  const full = shape(new layoutMod.Tie(), 2 * half);
+  const incoming = shape(new layoutMod.Tie("incoming"), half);
+  const outgoing = shape(new layoutMod.Tie("outgoing"), half);
+  const slur = shape(new layoutMod.Slur(), 2 * half);
+  check(slur.segs.map(s => s.op).join("") === "MCCZ", "slur lost its original cubic arch");
+  const at = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  check(at(full.height, incoming.height) && at(full.height, outgoing.height) && full.height >= 3 * scale,
+    "half ties must retain the rise of the complete tie");
+  for (const path of [full, incoming, outgoing]) {
+    const crown = path.segs.some((s, i) => {
+      const from = path.segs[i - 1]?.pts;
+      return s.op === "L" && from && at(from.at(-1)!, 0) && at(s.pts[1], 0)
+        && s.pts[0] > from.at(-2)! + half * 0.1;
+    });
+    check(crown, "tie needs a visible horizontal crown");
+  }
+  check(at(incoming.segs[0].pts[1], 0) && at(outgoing.segs[0].pts[1], outgoing.height),
+    "incoming tie must start at the crown, outgoing tie at the note");
+}
 
 const ornamentFile = JpwFile.fromString(await readFile("examples/ornaments-tempo-demo.jpwabc", "utf-8"));
 check(ornamentFile, "ornament and tempo example did not parse");
@@ -1080,7 +1108,7 @@ check(uniformScore?.piano, "uniform fixture did not enter piano mode");
 const denseLayout = new layoutMod.Layout(28);
 denseLayout.options.smuflMeta = smuflMeta;
 check(Math.abs(denseLayout.options.engravingStyle.notationScale - Math.SQRT1_2) < 1e-10
-  && denseLayout.options.engravingStyle.measuresPerSystem === 6,
+  && denseLayout.options.engravingStyle.measuresPerSystem === 4,
 "A4 notation density defaults changed");
 check(Math.abs(denseLayout.options.numberSize
   - denseLayout.options.publicationUnit * Math.SQRT1_2) < 1e-10,
@@ -1094,6 +1122,7 @@ check(Math.abs(denseBarline.group.y + denseStroke.y
   && Math.abs(denseBarline.group.y + denseStroke.y + denseStroke.height
     - (Math.max(...numeralBounds.map((bound) => bound.bottom)) + numeralHeight / 2)) < 0.01,
 "measure barline must extend one half glyph height above and below the digit band");
+denseLayout.options.applyEngravingStyle({ measuresPerSystem: 6 });
 denseLayout.fromScore(uniformScore, null, 960, 540);
 const denseSystems = denseLayout.pages.flatMap((page) => page.children)
   .filter((item): item is InstanceType<typeof layoutMod.Group> =>
@@ -1227,7 +1256,7 @@ check(Math.abs(thinBrace.outerWidth - thickBrace.outerWidth) < 0.05
   "brace width and weight controls are not independent");
 const pianoGuideLayout = new layoutMod.Layout(28);
 pianoGuideLayout.options.smuflMeta = smuflMeta;
-pianoGuideLayout.options.applyEngravingStyle({ rhythmGuideEnabled: true, rhythmGuideDivision: 4 });
+pianoGuideLayout.options.applyEngravingStyle({ rhythmGuideEnabled: true, rhythmGuideMode: "auto", rhythmGuideDivision: 4 });
 pianoGuideLayout.fromScore(score, null, 960, 540);
 let pianoGuideLines = 0;
 const pianoGuideTicks = new Map<string, number[]>();
@@ -1427,14 +1456,14 @@ const countDefaultGuides = (item: InstanceType<typeof layoutMod.PageItem>): void
   for (const child of item.children) countDefaultGuides(child as InstanceType<typeof layoutMod.PageItem>);
 };
 for (const page of legacyLayout.pages) countDefaultGuides(page);
-check(defaultRhythmGuides >= 1, "the saved baseline style should enable the automatic rhythm guide by default");
+check(defaultRhythmGuides >= 1, "the saved baseline style should enable the rhythm guide by default");
 
 const firstLegacyChord = legacyScore.parts[0].measures[0].entries.find((entry) => entry instanceof scoreMod.Chord);
 check(firstLegacyChord, "legacy guide fixture has no chord");
 firstLegacyChord.beams = 2; // force a 16th-note minor grid in the guide regression
 const guideLayout = new layoutMod.Layout(28);
 guideLayout.options.smuflMeta = smuflMeta;
-guideLayout.options.applyEngravingStyle({ rhythmGuideEnabled: true, rhythmGuideDivision: 4 });
+guideLayout.options.applyEngravingStyle({ rhythmGuideEnabled: true, rhythmGuideMode: "auto", rhythmGuideDivision: 4 });
 guideLayout.fromScore(legacyScore, null, 960, 540);
 let guideLines = 0, majorTicks = 0, minorTicks = 0;
 const majorXs: number[] = [], beatNoteXs: number[] = [];

@@ -129,8 +129,7 @@ const openEngraving = async () => {
   await page.locator("#btn-layout-style").click();
   const inspector = page.locator('#inspector-pane[data-inspector-id="layout"]');
   await inspector.waitFor();
-  const section = inspector.locator('input[name="contentScale"]').locator("xpath=ancestor::details[1]");
-  if (await section.getAttribute("open") === null) await section.locator("summary").click();
+  await inspector.getByRole("tab", { name: "页面", exact: true }).click();
   const slider = inspector.locator('input[name="contentScale"]');
   assert.equal(await slider.getAttribute("aria-label"), "整体内容缩放");
   return { inspector, slider };

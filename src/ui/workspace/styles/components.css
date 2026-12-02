@@ -1,0 +1,407 @@
+/* ==========================================================================
+   dialogs, panels, menus and forms created by the editor at runtime.
+   The markup comes from the original modules; only its appearance changes.
+   ========================================================================== */
+
+/* ---------- Overlays ---------- */
+html:root .modal-overlay,
+html:root .watermark-dialog-layer,
+html:root .mobile-file-layer {
+  background: var(--o-scrim);
+  backdrop-filter: blur(3px) saturate(1.1);
+  -webkit-backdrop-filter: blur(3px) saturate(1.1);
+  animation: o-fade 160ms var(--o-ease);
+}
+html:root[data-theme="dark"] .modal-overlay,
+html:root[data-theme="dark"] .watermark-dialog-layer,
+html:root[data-theme="dark"] .mobile-file-layer { background: rgb(0 0 0 / 0.55); }
+html:root .app-dialog-layer,
+html:root .notation-dialog-layer { background: rgb(29 17 43 / 0.16); }
+@keyframes o-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes o-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- Dialog surfaces ---------- */
+html:root .modal-box,
+html:root .app-dialog,
+html:root .notation-dialog,
+html:root .watermark-dialog,
+html:root .mobile-file-sheet,
+html:root .engraving-preview-viewer {
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-xl);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  box-shadow: var(--o-shadow-3);
+}
+html:root .modal-box { padding: 22px 24px 20px; animation: o-rise 200ms var(--o-ease); }
+html:root .modal-title {
+  margin: 0 0 16px;
+  color: var(--o-ink);
+  font: 650 17px/1.35 var(--o-font-ui);
+  letter-spacing: 0.01em;
+}
+html:root .modal-row { gap: 16px; margin: 10px 0; }
+html:root .modal-row span { color: var(--o-ink-2); }
+html:root .modal-hint { color: var(--o-muted); font-size: 12px; line-height: 1.6; }
+html:root .modal-footer {
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--o-line);
+}
+
+/* Shared form controls inside any dialog or panel */
+html:root :is(.modal-box, .app-dialog, .notation-dialog, .watermark-dialog, .inspector-content, .mobile-sheet, .mobile-file-sheet)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--o-line-2);
+  border-radius: var(--o-r-sm);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: 13px/1.4 var(--o-font-ui);
+  transition: border-color 140ms var(--o-ease), box-shadow 140ms var(--o-ease);
+}
+html:root :is(.modal-box, .app-dialog, .notation-dialog, .watermark-dialog, .inspector-content, .mobile-sheet, .mobile-file-sheet)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea):hover { border-color: var(--o-faint); }
+html:root :is(.modal-box, .app-dialog, .notation-dialog, .watermark-dialog, .inspector-content, .mobile-sheet, .mobile-file-sheet)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--o-purple-line);
+  box-shadow: var(--o-focus-ring);
+}
+html:root input[type="checkbox"] { width: 16px; height: 16px; }
+html:root input[type="color"] {
+  width: 34px;
+  height: 26px;
+  padding: 2px;
+  border: 1px solid var(--o-line-2);
+  border-radius: 7px;
+  background: var(--o-surface);
+}
+
+/* Buttons inside dialogs: quiet by default, gold for the committing action */
+html:root :is(.modal-box, .app-dialog-footer, .notation-dialog-footer, .watermark-dialog, .inspector-footer, .inspector-actions, .mobile-file-actions, .engraving-preview-viewer) button:not(:where(.o-tabs__tab, .o-dialog-close)) {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--o-line-2);
+  border-radius: var(--o-r-md);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: 550 13px/1 var(--o-font-ui);
+  transition: background-color 140ms var(--o-ease), border-color 140ms var(--o-ease), color 140ms var(--o-ease);
+}
+html:root :is(.modal-box, .app-dialog-footer, .notation-dialog-footer, .watermark-dialog, .inspector-footer, .inspector-actions, .mobile-file-actions, .engraving-preview-viewer) button:not(:where(.o-tabs__tab, .o-dialog-close)):hover:not(:disabled) {
+  border-color: var(--o-faint);
+  background: var(--o-hover);
+  color: var(--o-ink);
+}
+html:root .modal-footer button:last-child:not(:first-child),
+html:root :is(.app-dialog-footer, .notation-dialog-footer, .watermark-dialog, .mobile-file-actions) button.primary,
+html:root .inspector-footer > button:last-of-type,
+html:root .inspector-actions button:first-child {
+  border-color: transparent;
+  background: var(--o-gold);
+  color: var(--o-gold-ink);
+  font-weight: 650;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset, 0 1px 2px rgb(120 80 10 / 0.2);
+}
+html:root .modal-footer button:last-child:not(:first-child):hover:not(:disabled),
+html:root :is(.app-dialog-footer, .notation-dialog-footer, .watermark-dialog, .mobile-file-actions) button.primary:hover:not(:disabled),
+html:root .inspector-footer > button:last-of-type:hover:not(:disabled),
+html:root .inspector-actions button:first-child:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--o-gold-hover);
+  color: var(--o-gold-ink);
+}
+
+/* Collapsible sections */
+html:root :is(.soundfont-options, .midi-track-mapping, .engraving-section, .help-glossary, .inspector-section) {
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  background: var(--o-surface-2);
+}
+html:root .midi-instrument-editor { border-color: var(--o-line); border-radius: var(--o-r-md); background: var(--o-surface); }
+html:root :is(.engraving-section-title, .inspector-section > summary, .soundfont-options summary, .help-glossary > summary) {
+  color: var(--o-ink);
+  font-weight: 650;
+}
+html:root details > summary { cursor: pointer; }
+html:root details > summary::marker { color: var(--o-purple-line); }
+html:root :is(.midi-duration-counts, .midi-live-gesture-counts, .slash-meter-hint) {
+  border-radius: var(--o-r-md);
+  background: var(--o-surface-2);
+  color: var(--o-ink-2);
+}
+html:root .midi-import-warning {
+  border: 1px solid rgb(239 187 82 / 0.5);
+  border-radius: var(--o-r-md);
+  background: var(--o-gold-soft);
+  color: var(--o-gold-text);
+}
+
+/* "Create score" choices */
+html:root .create-score-choices { gap: 10px; }
+html:root .create-score-choices button {
+  min-height: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  text-align: left;
+}
+html:root .create-score-choices button:hover:not(:disabled) {
+  border-color: var(--o-purple-line);
+  background: var(--o-purple-wash);
+  box-shadow: var(--o-focus-ring);
+}
+html:root .create-score-choices strong { font: 600 15px/1.3 var(--o-font-ui); }
+html:root .create-score-choices small { color: var(--o-muted); line-height: 1.5; }
+
+/* ---------- Floating inspector, app & notation dialogs ---------- */
+html:root #body #inspector-pane.inspector-floating {
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-xl);
+  background: var(--o-surface);
+  box-shadow: var(--o-shadow-3);
+}
+html:root .inspector-header,
+html:root .notation-dialog .notation-dialog-header {
+  min-height: 56px;
+  padding: 10px 14px 10px 20px;
+  border-bottom: 1px solid var(--o-line);
+  background: var(--o-surface);
+}
+html:root .inspector-title,
+html:root .notation-dialog .inspector-title {
+  color: var(--o-ink);
+  font: 650 16px/1.3 var(--o-font-ui);
+}
+html:root .inspector-floating .inspector-drag-hint { color: var(--o-faint); }
+html:root :is(.inspector-header, .notation-dialog) :is(.inspector-close, .inspector-reset) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--o-muted);
+}
+html:root :is(.inspector-header, .notation-dialog) :is(.inspector-close, .inspector-reset):hover { background: var(--o-hover); color: var(--o-ink); }
+html:root .inspector-content { padding: 14px 20px 20px; }
+html:root .inspector-footer { gap: 10px; padding: 12px 40px 12px 20px; border-top: 1px solid var(--o-line); }
+html:root .inspector-floating .inspector-resize-grip { color: var(--o-faint); }
+html:root .inspector-dirty-prompt {
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  box-shadow: var(--o-shadow-3);
+}
+html:root .app-dialog-content { padding: 18px 22px; }
+html:root .app-dialog-footer,
+html:root .notation-dialog-footer { gap: 10px; padding: 12px 40px 12px 18px; }
+
+/* Layout preview (排版样张) shares the paper look */
+html:root .engraving-preview {
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  background: #fff;
+  box-shadow: var(--o-shadow-1);
+}
+html:root .engraving-preview-actions button {
+  border-color: var(--o-purple-line);
+  background: var(--o-purple-wash);
+  color: var(--o-purple-ink);
+}
+html:root .engraving-preview-actions button:hover:not(:disabled) { background: var(--o-purple); color: var(--o-on-purple); }
+html:root #code-workspace .layout-preview-pane { background: var(--o-desk); }
+html:root #code-workspace .layout-preview-pane > svg { background: #fff; box-shadow: var(--o-paper-shadow); }
+html:root .engraving-control output { color: var(--o-muted); }
+
+/* Key circle and time signatures */
+html:root .key-fifths-circle {
+  border-color: var(--o-line);
+  background: radial-gradient(circle, var(--o-surface) 0 34%, var(--o-purple-wash) 35% 67%, var(--o-surface) 68%);
+}
+html:root .modal-box .key-fifths-option:hover:not(:disabled),
+html:root .modal-box .key-fifths-option:focus-visible,
+html:root .modal-box .key-fifths-option.active,
+html:root .notation-dialog .key-fifths-option.active,
+html:root .notation-dialog .key-fifths-option:hover:not(:disabled) {
+  border-color: var(--o-purple-line);
+  background: var(--o-purple);
+  color: var(--o-on-purple);
+}
+html:root .time-signature-presets button.active,
+html:root .time-signature-presets button:hover,
+html:root .time-signature-presets button:focus-visible {
+  border-color: var(--o-purple-line);
+  background: var(--o-purple-wash);
+  color: var(--o-purple-ink);
+}
+
+/* ---------- Help dialog ---------- */
+html:root .help-tabs { gap: 2px; border-bottom-color: var(--o-line); }
+html:root .help-box .help-tab {
+  min-height: 0;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--o-muted);
+  font-weight: 550;
+}
+html:root .help-box .help-tab:hover:not(:disabled) { border-color: transparent; border-bottom-color: var(--o-line-2); background: none; color: var(--o-ink); }
+html:root .help-box .help-tab.active,
+html:root .help-box .help-tab.active:hover { border-bottom-color: var(--o-purple-line); color: var(--o-purple-ink); font-weight: 650; }
+html:root .help-topic { border-color: var(--o-line); border-radius: var(--o-r-md); }
+html:root .help-topic > summary::before { color: var(--o-purple-line); }
+html:root .help-code { background: var(--o-surface-2); color: var(--o-purple-ink); }
+html:root .help-gloss-list dt { color: var(--o-purple-ink); }
+html:root .help-level-common,
+html:root .help-badge { background: var(--o-purple-wash); color: var(--o-purple-ink); }
+html:root .help-level-adv { background: var(--o-gold-soft); color: var(--o-gold-text); }
+html:root .help-example { border-color: var(--o-line); border-radius: var(--o-r-md); }
+html:root .help-source { background: var(--o-surface-2); color: var(--o-ink-2); font-family: var(--o-font-mono); }
+
+/* ---------- Context menu on the score ---------- */
+html:root .score-input-context-menu {
+  padding: 6px;
+  border: 1px solid var(--o-line);
+  border-radius: var(--o-r-lg);
+  background: var(--o-surface);
+  box-shadow: var(--o-shadow-3);
+  animation: o-pop 120ms var(--o-ease);
+}
+html:root .score-input-context-title { color: var(--o-muted); font-weight: 600; }
+html:root .score-input-context-menu button {
+  min-height: 34px;
+  border-radius: var(--o-r-sm);
+  color: var(--o-ink);
+}
+html:root .score-input-context-menu button:hover:not(:disabled),
+html:root .score-input-context-menu button:focus-visible:not(:disabled) { background: var(--o-purple-wash); color: var(--o-purple-ink); }
+
+/* ---------- Notices ---------- */
+html:root .toolbar-notice,
+html:root .mobile-feedback {
+  padding: 9px 14px;
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+  background: var(--o-glass);
+  color: var(--o-ink);
+  box-shadow: var(--o-shadow-2);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-size: 13px;
+}
+
+/* ---------- File drag overlay ---------- */
+html:root body.file-drag-active #app::after {
+  content: "MIDI、MusicXML、ABC、TXT、JPW 和简谱图片都可以";
+  inset: 14px;
+  padding-top: 92px;
+  border: 2px dashed var(--o-gold-string);
+  border-radius: 24px;
+  background: var(--o-glass);
+  color: var(--o-muted);
+  box-shadow: inset 0 0 0 10px rgb(239 187 82 / 0.07);
+  font: 500 14px/1.6 var(--o-font-ui);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+html:root body.file-drag-active #app::before {
+  content: "松开即可导入";
+  position: fixed;
+  inset: 14px;
+  z-index: 10051;
+  display: grid;
+  place-items: center;
+  padding-bottom: 8px;
+  color: var(--o-ink);
+  font: 600 clamp(26px, 3vw, 40px)/1.2 var(--o-font-ui);
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+html:root .inspector-floating .inspector-resize-grip {
+  font-size: 0;
+  background: linear-gradient(135deg, transparent 0 52%, var(--o-line-2) 52% 58%, transparent 58% 68%, var(--o-line-2) 68% 74%, transparent 74%) center / 14px 14px no-repeat;
+}
+html:root .inspector-floating .inspector-resize-grip:hover,
+html:root .inspector-floating .inspector-resize-grip:focus-visible {
+  background: var(--o-hover) linear-gradient(135deg, transparent 0 52%, var(--o-purple-line) 52% 58%, transparent 58% 68%, var(--o-purple-line) 68% 74%, transparent 74%) center / 14px 14px no-repeat;
+}
+
+/* ---------- Export choices (decorated by ui/dialog-enhance.ts) ---------- */
+html:root .o-export-box { width: min(560px, calc(100vw - 36px)); }
+html:root .o-export-list {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px !important;
+}
+html:root .o-export-list > button {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 62px;
+  padding: 10px 12px !important;
+  border: 1px solid var(--o-line) !important;
+  border-radius: var(--o-r-lg) !important;
+  background: var(--o-surface) !important;
+  text-align: left;
+}
+html:root .o-export-list > button:hover:not(:disabled) {
+  border-color: var(--o-purple-line) !important;
+  background: var(--o-purple-wash) !important;
+  box-shadow: var(--o-focus-ring);
+}
+html:root .o-export__mark {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--o-surface-2);
+  color: var(--o-purple-ink);
+  font: 700 11px/1 var(--o-font-ui);
+  letter-spacing: 0.03em;
+}
+html:root .o-export__mark[data-kind="print"] { background: var(--o-gold-soft); color: var(--o-gold-text); }
+html:root .o-export__label { align-self: end; color: var(--o-ink); font-size: 14px; font-weight: 600; }
+html:root .o-export__desc { align-self: start; overflow: hidden; color: var(--o-muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) { html:root .o-export-list { grid-template-columns: 1fr; } }
+
+/* Score interactions on the paper keep their colours; only the hover hint follows the palette. */
+html:root #score-pane .publication-header:hover { filter: drop-shadow(0 0 2px rgb(169 141 212 / 0.5)); }
+html:root .cm-editor .cm-playback-source,
+html:root .cm-editor .cm-score-source-selection.cm-playback-source {
+  background: rgb(169 141 212 / 0.16) !important;
+  box-shadow: inset 0 -2px var(--o-select);
+}
+/* CodeMirror can nest the two marks in either order. Paint the playback tint once. */
+html:root .cm-editor .cm-score-source-selection .cm-playback-source {
+  background: color-mix(in srgb, var(--o-select) 16%, var(--o-surface)) !important;
+}
+html:root .cm-editor .cm-playback-source .cm-score-source-selection {
+  background: transparent !important;
+  box-shadow: none;
+}
+html:root .staff-page .staff-selected,
+html:root .staff-page .staff-selected * { fill: var(--o-select) !important; stroke: var(--o-select) !important; }
+html:root .touch-score-marquee { border-color: var(--o-select); background: rgb(169 141 212 / 0.16); }
+
+/* 普通对话框（MIDI 导入、文本谱导入等）：标签在左，控件列宽度统一，读起来更整齐 */
+html:root .modal-box:not(.o-settings) .modal-row > :is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"])) {
+  flex: 0 0 auto;
+  width: min(300px, 58%);
+  min-width: 0;
+}
+html:root .modal-box details > summary { padding: 6px 0; color: var(--o-ink); }

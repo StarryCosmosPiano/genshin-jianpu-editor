@@ -1,0 +1,173 @@
+{
+  "schema": "yuanqin-video-regression-v1",
+  "startedAt": "2026-11-04T05:42:47.662Z",
+  "finishedAt": "2026-11-04T05:42:53.034Z",
+  "node": "v24.22.1",
+  "platform": "linux",
+  "architecture": "x64",
+  "sourceSha256": {
+    "video-process.mjs": "9f92ebf1dfc9b80261c9ca1bcb5965f1dfd98acbc6948ede0d8f82a5670ad8f7",
+    "video-frames.mjs": "b45ff41128f584b7bb07c930c7e9e1345a2b8a7cb6d76bf34bf96051eb7e6227",
+    "video-score.ts": "f9619f4eb0c4c945780733fa65ed23a23b4f9296a05f909e86637ff895cb9b72",
+    "video-score.mjs": "a8bea328bb1ab4eb55e558a24f03ff2d832f19a6f9af3d1b0cbafa28226d3013",
+    "score-video.mjs": "e5793147bbc52bbbcf857c35505e4b457d7d0134fe43a538f2241c9df0d31815"
+  },
+  "fixturePath": "/workspace/scratch/05778d03e7e7/report/05_修复后重测样本_非最终成品/master.json",
+  "total": 21,
+  "passed": 21,
+  "failed": 0,
+  "skipped": 0,
+  "allExecutedTestsPassed": true,
+  "windowsProcessTreeVerified": false,
+  "results": [
+    {
+      "name": "default and maximum budget are 60 minutes; explicit budgets above 20 minutes are accepted",
+      "status": "passed",
+      "elapsedMs": 0.6446129999999926
+    },
+    {
+      "name": "invalid budgets and every value above the 60-minute cap are rejected",
+      "status": "passed",
+      "elapsedMs": 0.40264799999999923
+    },
+    {
+      "name": "remaining budget is independent of wall-clock adjustments",
+      "status": "passed",
+      "elapsedMs": 0.2283249999999981
+    },
+    {
+      "name": "synchronous work cannot bypass an expired budget before the timer callback runs",
+      "status": "passed",
+      "elapsedMs": 15.435546000000002
+    },
+    {
+      "name": "a parent signal that is already cancelled prevents a real subprocess from starting",
+      "status": "passed",
+      "elapsedMs": 0.5198350000000005
+    },
+    {
+      "name": "a short timeout terminates a real process that ignores SIGTERM",
+      "status": "passed",
+      "details": {
+        "reason": "SCORE_RENDER_TIMEOUT",
+        "elapsedMs": 1386.760842,
+        "heartbeatBytes": 48
+      },
+      "elapsedMs": 1396.1072239999999
+    },
+    {
+      "name": "parent-signal cancellation terminates a real process that ignores SIGTERM",
+      "status": "passed",
+      "details": {
+        "reason": "explicit-parent-cancel",
+        "elapsedMs": 1196.67973,
+        "heartbeatBytes": 40
+      },
+      "elapsedMs": 1198.8821760000003
+    },
+    {
+      "name": "output-limit failure force-kills an uncooperative process without waiting for the full render budget",
+      "status": "passed",
+      "details": {
+        "reason": "SCORE_RENDER_OUTPUT_LIMIT",
+        "elapsedMs": 1196.178641,
+        "heartbeatBytes": 40
+      },
+      "elapsedMs": 1198.0664509999997
+    },
+    {
+      "name": "cancellation stops the full process tree even after its leader has exited",
+      "status": "passed",
+      "details": {
+        "descendantStopped": true,
+        "platform": "linux"
+      },
+      "elapsedMs": 1273.3024539999997
+    },
+    {
+      "name": "all 21 lyre pitches map to the intended keyboard rows and unsupported pitches are rejected",
+      "status": "passed",
+      "elapsedMs": 0.9993989999993573
+    },
+    {
+      "name": "a note shorter than one frame is represented and does not leak into the next frame",
+      "status": "passed",
+      "elapsedMs": 0.3651509999999689
+    },
+    {
+      "name": "exact frame boundaries use half-open note intervals",
+      "status": "passed",
+      "elapsedMs": 0.1031650000004447
+    },
+    {
+      "name": "repeated attacks survive both a sustained equal pitch and a later separated restrike",
+      "status": "passed",
+      "elapsedMs": 0.1540530000002036
+    },
+    {
+      "name": "sub-frame repeated onsets are counted without modifying the underlying audio timeline",
+      "status": "passed",
+      "details": {
+        "noteEvents": 2,
+        "distinctVisualFrames": 1,
+        "maximumFrameQuantizationSeconds": 0.05
+      },
+      "elapsedMs": 0.24495999999999185
+    },
+    {
+      "name": "simultaneous parts sharing a key preserve both part identities",
+      "status": "passed",
+      "elapsedMs": 0.2460320000000138
+    },
+    {
+      "name": "the full release tail and final frame contain no stuck keys",
+      "status": "passed",
+      "elapsedMs": 0.0901160000003074
+    },
+    {
+      "name": "invalid frame clocks, parts and allocation sizes fail before rendering",
+      "status": "passed",
+      "elapsedMs": 0.302216000000044
+    },
+    {
+      "name": "the exact two-million frame-note work boundary is accepted and one note above it is rejected",
+      "status": "passed",
+      "details": {
+        "acceptedVisits": 2000000,
+        "rejectedVisits": 2000200,
+        "rejectedWorstCaseVisits": 2000000000
+      },
+      "elapsedMs": 143.72225600000002
+    },
+    {
+      "name": "master event-cache tampering, stale score edits and clock tampering are rejected",
+      "status": "passed",
+      "elapsedMs": 25.285663999999997
+    },
+    {
+      "name": "unsupported accidentals and out-of-range score pitches are rejected before audio synthesis",
+      "status": "passed",
+      "elapsedMs": 2.212140000000545
+    },
+    {
+      "name": "the complete 111 master preserves all 2160 events and every visual onset",
+      "status": "passed",
+      "details": {
+        "sourceSha256": "5408ac41e8d0175283b21fdffc11f1ee8fd041db6d706072c6367d41c763d9d7",
+        "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+        "verifiedOnsets": 2160,
+        "representedNotes": 2160,
+        "durationQuarter": 285.25,
+        "durationSeconds": 234.45205479452054,
+        "frameCount": 4730,
+        "videoDurationSeconds": 236.5,
+        "frameNoteVisits": 15022,
+        "midiPpq": 960,
+        "midiTimingMaxErrorSeconds": 0.000054705479470840146,
+        "finalFrameEmpty": true,
+        "sourceUnchanged": true
+      },
+      "elapsedMs": 95.75127599999996
+    }
+  ]
+}

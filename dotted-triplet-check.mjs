@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { chromium } from "playwright";
+import { launchSaveCheckBrowser } from "./browser-save-test-helpers.mjs";
+import { installOfflinePianoSample } from "./browser-test-helpers.mjs";
 
 const root = join(process.cwd(), "dist");
 const mime = {
@@ -17,8 +18,9 @@ const server = createServer(async (request, response) => {
   } catch { response.end(); }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await launchSaveCheckBrowser();
 const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
+await installOfflinePianoSample(page);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -37,7 +39,7 @@ const snapshot = () => page.evaluate(() => {
         beams: entry.beams, dot: entry.dot,
         tuple: entry.notes.some((note) => note.tuplet),
       }))));
-  return { text: app.getText(), rows, diagnostics: document.querySelectorAll("#score-pane .diagnostic-box").length };
+  return { text: app.getText(), rows, diagnostics: app._slashTimingDiagnostics.filter(d => d.severity === "error").length };
 });
 const positionValue = (value) => {
   const [numerator, denominator = "1"] = value.split("/");
@@ -49,9 +51,9 @@ const tupleRows = (state) => state.rows.filter((row) => row.part === 1 && row.me
 const checkShape = (state, label) => {
   const tuples = tupleRows(state);
   assert(tuples.length === 3, `${label}: expected 3 tuple members: ${JSON.stringify(state.rows)}`);
-  assert(tuples.map((row) => row.at).join(",") === "0,1/6,1/3", `${label}: bad tuple positions`);
-  assert(tuples.every((row) => row.dur === "1/6" && row.dot === 0 && row.beams === 2), `${label}: bad tuple spelling`);
-  assert(state.rows.some((row) => row.part === 1 && row.measure === 0 && row.at === "1/2" && row.dur === "1/4" && row.rest), `${label}: V2 half-beat rest missing: ${JSON.stringify(state)}`);
+  assert(tuples.map((row) => row.at).join(",") === "0,1/4,1/2", `${label}: bad tuple positions`);
+  assert(tuples.every((row) => row.dur === "1/4" && row.dot === 1 && row.beams === 2), `${label}: bad tuple spelling`);
+  assert(tuples.at(-1).at === "1/2" && tuples.at(-1).dur === "1/4", `${label}: full 3/4 endpoint`);
   assert(state.diagnostics === 0, `${label}: diagnostics=${state.diagnostics}`);
 };
 

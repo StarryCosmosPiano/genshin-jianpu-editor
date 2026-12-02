@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
-import { chromium } from "playwright";
+import { launchSaveCheckBrowser } from "./browser-save-test-helpers.mjs";
+import { installOfflinePianoSample } from "./browser-test-helpers.mjs";
 
 const root = join(process.cwd(), "dist");
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
@@ -19,8 +20,9 @@ const server = createServer(async (request, response) => {
   }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await launchSaveCheckBrowser();
 const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
+await installOfflinePianoSample(page);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });

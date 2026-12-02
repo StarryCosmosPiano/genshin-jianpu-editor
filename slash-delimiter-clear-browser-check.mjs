@@ -36,7 +36,7 @@ const seed = async (text, own = null) => {
 };
 const changeRule = async (label, value, division) => {
   await page.evaluate(() => { void window.__app.showScoreSettings(); });
-  await page.locator(".inspector-content summary").filter({ hasText: "时值与括号规则" }).click();
+  await page.getByRole("tab", { name: "书写规则", exact: true }).click();
   const row = page.locator(".inspector-content label.modal-row").filter({ has: page.locator("span", { hasText: label }) });
   await row.locator("select").selectOption(value);
   if (division) await page.locator(".inspector-content .slash-symbol-row select").first().selectOption(String(division), { force: true });

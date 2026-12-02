@@ -153,6 +153,7 @@ try {
     const wrap = document.querySelector(".score-page-wrap")?.getBoundingClientRect();
     return {
       portraitSetting: window.__app.pageH > window.__app.pageW,
+      baseFontSize: window.__app.fontSize,
       portraitPaper: Boolean(wrap && wrap.height > wrap.width),
       viewBox: document.querySelector("#score-pane svg")?.getAttribute("viewBox"),
     };
@@ -161,13 +162,13 @@ try {
   const defaultConnectorSegments = await page.locator("#score-pane .piano-barline-connector").count();
   await page.locator("#btn-layout-style").click();
   await page.locator('#inspector-pane[data-inspector-id="layout"]').waitFor();
-  await page.locator("#inspector-pane details.engraving-section").evaluateAll((sections) => {
-    for (const section of sections) section.open = true;
-  });
+  const layoutTab = (name) => page.locator("#inspector-pane").getByRole("tab", { name, exact: true }).click();
+  await layoutTab("页面");
   await page.locator('input[name="measuresPerSystem"]').fill("4");
+  await page.locator('input[name="justifyLastSystem"]').check();
+  await layoutTab("音符");
   await page.locator('input[name="rhythmicSpacingExponent"]').fill("0.7");
   await page.locator('input[name="rhythmicSpacingEnabled"]').check();
-  await page.locator('input[name="justifyLastSystem"]').check();
   await page.getByLabel("数字大小").fill("1.2");
   await page.getByLabel("和弦最小间距").fill("1.04");
   await page.getByLabel("八度点大小").fill("1.3");
@@ -176,7 +177,9 @@ try {
   await page.getByLabel("升降号大小").fill("1.15");
   await page.getByLabel("升降号与数字间距").fill("1.8");
   await page.getByLabel("延音线续音变灰").check();
+  await layoutTab("页面");
   await page.getByLabel("谱行上下间距").fill("0.75");
+  await layoutTab("线条");
   await page.getByLabel("花括号宽度").fill("0.5");
   await page.getByLabel("花括号粗细").fill("0.5");
   await page.waitForFunction(() =>
@@ -184,11 +187,13 @@ try {
     && window.__app.painter.layout.options.engravingStyle.braceStrokeWidth === 0.5);
   const thinBraceVisual = await page.evaluate(readBraceVisual);
   if (process.argv[4]) await page.screenshot({ path: process.argv[4], fullPage: false });
+  await layoutTab("页面");
   await page.locator('#inspector-pane select[name="pagePreset"]').selectOption("A3");
   await page.locator('#inspector-pane select[name="pageDirection"]').selectOption("landscape");
   await page.locator('#inspector-pane input[name="fontSize"]').fill("32");
+  await layoutTab("谱首");
   await page.locator('#inspector-pane input[name="titleSize"]').fill("54");
-  await page.locator('#inspector-pane input[name="creditSize"]').fill("40");
+  await page.locator('#inspector-pane input[name="publicationCreditScale"]').fill("1.2");
   await page.waitForFunction(() =>
     document.querySelector("#score-pane svg")?.getAttribute("viewBox") === "0 0 1191 842"
     && window.__app.painter.layout.fontSize === 32);
@@ -201,11 +206,14 @@ try {
     savedTitleSize: window.__app.titleSize,
     savedCreditSize: window.__app.creditSize,
   }));
+  await layoutTab("页面");
   await page.locator('#inspector-pane select[name="pagePreset"]').selectOption("A4");
   await page.locator('#inspector-pane select[name="pageDirection"]').selectOption("portrait");
   await page.locator('#inspector-pane input[name="fontSize"]').fill("28");
+  await layoutTab("谱首");
   await page.locator('#inspector-pane input[name="titleSize"]').fill("48");
-  await page.locator('#inspector-pane input[name="creditSize"]').fill("36");
+  await page.locator('#inspector-pane input[name="publicationCreditScale"]').fill("1");
+  await layoutTab("线条");
   await page.getByLabel("乐器名称").fill("中国钢琴");
   await page.waitForFunction(() =>
     document.querySelector("#score-pane svg")?.getAttribute("viewBox") === "0 0 595 842"
@@ -214,6 +222,7 @@ try {
   await page.getByLabel("花括号粗细").fill("5");
   await page.getByLabel("上下连接线粗细").fill("1.2");
   await page.getByLabel("双实线粗细").fill("5");
+  await layoutTab("刻度");
   await page.getByLabel("显示节奏刻度线（默认开启）").check();
   await page.getByLabel("刻度模式").selectOption("manual");
   await page.getByLabel("手动最短时值").selectOption("32");
@@ -252,9 +261,10 @@ try {
   }
   await page.getByRole("button", { name: "应用到全部简谱" }).click();
   await page.waitForFunction(() => Math.abs(window.__app.engravingStyle.finalBarlineWidth - 5) < 0.001);
-  await page.locator("#btn-options").click();
-  await page.getByLabel("连接跨行小节线").check();
-  await page.locator(".modal-overlay .modal-footer").getByRole("button", { name: "确定" }).click();
+  await page.locator("#btn-layout-style").click();
+  await layoutTab("线条");
+  await page.getByRole("checkbox", { name: /连接跨行小节线/ }).check();
+  await page.locator("#inspector-pane .inspector-close").click();
   await page.waitForFunction(() => window.__app.engravingStyle.connectBarlines
     && document.querySelectorAll("#score-pane .piano-barline-connector").length >= 2);
   await page.waitForTimeout(250);
@@ -333,7 +343,7 @@ try {
     || paperFontPreview.previewBaseFontSize !== 32
     || paperFontPreview.savedPageW !== 595
     || paperFontPreview.savedPageH !== 842
-    || paperFontPreview.savedBaseFontSize !== 28
+    || paperFontPreview.savedBaseFontSize !== defaultPage.baseFontSize
     || paperFontPreview.savedTitleSize !== 48
     || paperFontPreview.savedCreditSize !== 36) {
     throw new Error("paper and font preview changed saved settings before Apply");

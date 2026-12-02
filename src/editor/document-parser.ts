@@ -54,7 +54,7 @@ export function parseEditableDocument(
 
   if (!slashOptions) return null;
   const options = editableSlashOptions(text, slashOptions);
-  if (!scanSlashTextSyntax(text, options).complete) return null;
+  if (!scanSlashTextSyntax(text, options, false).complete) return null;
   const parsed = parseSlashScore(text, options);
   return {
     score: parsed.score,

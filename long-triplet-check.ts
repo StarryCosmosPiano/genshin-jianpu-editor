@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Fraction } from "./src/common/fraction";
 import { Chord, Score } from "./src/score/score";
 import { createInputTriplet, inputNoteAtCursor } from "./src/score/input-edit";
-import { analyzeSlashScore, defaultSlashScoreOptions, embedSlashScoreOptionsFromScore, parseSlashScore, scoreToSlashScore } from "./src/slashscore";
+import { analyzeSlashScore, defaultSlashScoreOptions, embedSlashScoreOptionsFromScore, parseSlashScore, scoreToSlashScore, stripSlashScoreOptions, usesSlashSharedGrid } from "./src/slashscore";
 
 const z = "\u2063";
 const header = "键盘谱\n4/4拍：\n点=16分音符\n方括号=三连音\n";
@@ -11,10 +11,24 @@ const wholeSource = header + `(N${z}D${z}G).${z}A.${z}N.( ${z}D${z}G)./.${z}A.${
 const oldHalf = `[( ${z}${z}V${z}D${z}G)....${z}A${z}N${z}${z}0....(${z}D${z}G)${z}A${z}${z}0....${z}N${z}A]/..../(B${z}D${z}G).${z}A.${z}N.(${z}D${z}G)./.${z}N.${z}A.${z}N./`.replaceAll("( ", "(");
 const oldWhole = `[( ${z}${z}N${z}D${z}G)........${z}A${z}N(${z}D${z}G)${z}A${z}${z}0........${z}N${z}A(${z}D${z}G)${z}A${z}N${z}${z}0........(${z}D${z}G)${z}A${z}N]/..../..../..../`.replaceAll("( ", "(");
 function assertBeatSlices(text: string, first: number, count: number): void {
-  const row = text.split(/\r?\n/).find((line) => line.includes("[") && line.includes("/") && !line.startsWith("//"));
-  assert(row, text);
+  const body = stripSlashScoreOptions(text);
+  const row = body.split(/\r?\n/).find(line => !line.startsWith("//") && /\/\s*$/.test(line));
+  assert(row, body);
   const groups = row.split("/");
-  for (let beat = first; beat < first + count; beat++) assert(/^\[.*\]$/.test(groups[beat] ?? ""), row);
+  if (!usesSlashSharedGrid(body)) {
+    for (let beat = first; beat < first + count; beat++) assert(/^\[.*\]$/.test(groups[beat] ?? ""), row);
+    return;
+  }
+  assert.equal(groups.length, 5, "four visible beat groups and their closing slash");
+  const read = (value:string) => parseSlashScore(value, defaultSlashScoreOptions("keyboard",analyzeSlashScore(value)));
+  assert.deepEqual(read(body).summary.diagnostics.filter(d=>d.severity==="error"), []);
+  // Every covered beat has spent its full budget. An extra sixteenth must
+  // diagnose that particular beat even with no hidden rhythm metadata.
+  for (let beat=first;beat<first+count;beat++) {
+    const tooLong = [...groups]; tooLong[beat] += ".";
+    const errors = read(body.replace(row,tooLong.join("/"))).summary.diagnostics.filter(d=>d.severity==="error");
+    assert.ok(errors.some(d=>d.beatLocations.some(b=>b.measureIndex===0 && b.beatIndex===beat)), row);
+  }
 }
 
 const entries = (score: Score, part: number): Chord[] => score.parts[part]!.measures[0]!.entries
@@ -163,7 +177,8 @@ for (const fixture of [
       chord.notes.filter((note) => !note.rest).map((note) => note.pitch));
     assert(sourceNotes.length >= originalAttacks.length,
       "later beat source notes were lost after long-triplet serialization");
-    const bad = saved.replace("]", "].");
+    const bad = usesSlashSharedGrid(saved)
+      ? saved.replace(/^([^/\r\n]+)\/(?=.*\/\s*$)/m, "$1./") : saved.replace("]", "].");
     assert(parseSlashScore(bad, { ...defaultSlashScoreOptions("keyboard", analyzeSlashScore(bad)),
       voiceCount: fixture.voices, beats: 4, beatType: 4, symbolDurations: { ".": 16 },
       spaceDivision: null, noteDivision: null, showExplicitRests: true })

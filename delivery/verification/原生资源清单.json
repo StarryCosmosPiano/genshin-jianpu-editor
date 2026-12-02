@@ -1,0 +1,116 @@
+[
+  {
+    "source_path": "../public/redist/Bravura.otf",
+    "installed_path": "Bravura.otf",
+    "bytes": 513240,
+    "sha256": "b0f5e2c152f90e86f97d0ba9149e784988190978d171cea6bc5ac4862eb87763"
+  },
+  {
+    "source_path": "../native-deps/licenses/Bravura-OFL.txt",
+    "installed_path": "licenses/Bravura-OFL.txt",
+    "bytes": 4420,
+    "sha256": "bdca252186865f3b2c0e76da4a4e335c14ba1d37f80194fca254ddfa88e84fbf"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/onnxruntime-1.24.2/LICENSE",
+    "installed_path": "licenses/onnxruntime/LICENSE",
+    "bytes": 1094,
+    "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/onnxruntime-1.24.2/Privacy.md",
+    "installed_path": "licenses/onnxruntime/Privacy.md",
+    "bytes": 2490,
+    "sha256": "bfb7712b075f3f07e3ebee5dc2a296d1de32dbf71ad28663f73d1538cb6c3b08"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/onnxruntime-1.24.2/ThirdPartyNotices.txt",
+    "installed_path": "licenses/onnxruntime/ThirdPartyNotices.txt",
+    "bytes": 331175,
+    "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+  },
+  {
+    "source_path": "../LICENSE",
+    "installed_path": "licenses/project/LICENSE",
+    "bytes": 1493,
+    "sha256": "9fadab3627498574e60fe8eaf222aad46f3c71f7c26d2785f97eeee57829ed85"
+  },
+  {
+    "source_path": "../THIRD_PARTY_NOTICES.md",
+    "installed_path": "licenses/project/THIRD_PARTY_NOTICES.md",
+    "bytes": 3948,
+    "sha256": "c25881a97a8711c981fdc4540fdf1d82d0434e6636f8ecefae23324dbc91b3e3"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-en.rtf",
+    "installed_path": "licenses/vc-runtime/LICENSE-en.rtf",
+    "bytes": 9235,
+    "sha256": "8099dc3cf9502c335da829e5c755948a12e3e6de490eb492a99deb673d883d8b"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-zh-CN.rtf",
+    "installed_path": "licenses/vc-runtime/LICENSE-zh-CN.rtf",
+    "bytes": 18214,
+    "sha256": "a808b4933ce3b3e0893504dbef43ebf90b8b567f94bd6481b6315ed9141e1b11"
+  },
+  {
+    "source_path": "../public/redist/vexflow-LICENSE.txt",
+    "installed_path": "licenses/vexflow-LICENSE.txt",
+    "bytes": 1201,
+    "sha256": "5522a52057a68b081dd3e06a878584b565c6a3f7e7ddb154dd24f25b5630216f"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/manifest.json",
+    "installed_path": "licenses/windows-runtime-manifest.json",
+    "bytes": 3642,
+    "sha256": "b4b1d9c7369d058ef6367f64bf51d80f1f2cd2ec50166263988be2dede90e85d"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140.dll",
+    "installed_path": "msvcp140.dll",
+    "bytes": 557728,
+    "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140_1.dll",
+    "installed_path": "msvcp140_1.dll",
+    "bytes": 35952,
+    "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d"
+  },
+  {
+    "source_path": "../public/redist/ocr/ch_PP-OCRv4_det_infer.onnx",
+    "installed_path": "ocr/det.onnx",
+    "bytes": 4745517,
+    "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"
+  },
+  {
+    "source_path": "../public/redist/ocr/ch_PP-OCRv6_small_rec_infer.onnx",
+    "installed_path": "ocr/rec.onnx",
+    "bytes": 21160007,
+    "sha256": "3b2569fbb5c6ec5fd7521920d46b42991ac27a348bc519a57de3dde6507e3f25"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime.dll",
+    "installed_path": "onnxruntime.dll",
+    "bytes": 14148680,
+    "sha256": "114947d633e6844ce3c4b51ef6678f776628571d08a5763859c61642c8dcca9c"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime_providers_shared.dll",
+    "installed_path": "onnxruntime_providers_shared.dll",
+    "bytes": 22048,
+    "sha256": "c10763a3764f5c292072533560c341565be64f38fd2807ed5035cd177d3bbb26"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140.dll",
+    "installed_path": "vcruntime140.dll",
+    "bytes": 124544,
+    "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+  },
+  {
+    "source_path": "../native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140_1.dll",
+    "installed_path": "vcruntime140_1.dll",
+    "bytes": 49792,
+    "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+  }
+]

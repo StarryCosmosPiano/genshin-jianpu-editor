@@ -56,10 +56,33 @@ try {
     assert.equal(await slider.getAttribute("min"), min);
     assert.equal(await slider.getAttribute("max"), max);
   }
+  const pageTab = pane.getByRole("tab", { name: "页面", exact: true });
+  await pageTab.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await pane.getByRole("tab", { name: "音符", exact: true }).getAttribute("aria-selected"), "true");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await pageTab.getAttribute("aria-selected"), "true");
+
+  // The editor's inspector already owns the scroll-retention handler. Two
+  // explicit native sections exercise both tall and short collapses regardless
+  // of the active tab or which controls this score format happens to expose.
+  await pane.locator(".engraving-dialog-body").evaluate(body => {
+    for (const [label, height, open] of [["Tall section", 420, true], ["Short section", 80, false]]) {
+      const details = document.createElement("details");
+      details.className = "retention-fixture";
+      details.open = open;
+      const summary = document.createElement("summary");
+      summary.textContent = label;
+      const area = document.createElement("div");
+      area.style.height = height + "px";
+      details.append(summary, area);
+      body.append(details);
+    }
+  });
   await content.evaluate((scroll) => { scroll.scrollTop = scroll.scrollHeight; });
   const before = await snapshot();
   assert(before.top > 100, "layout panel needs scrollable content");
-  await pane.locator(".engraving-section > summary").first().evaluate((summary) => summary.click());
+  await pane.locator(".retention-fixture > summary").first().evaluate((summary) => summary.click());
   await page.waitForTimeout(30);
   const collapsed = await snapshot();
   assert(Math.abs(collapsed.top - before.top) <= 2,
@@ -78,7 +101,7 @@ try {
   assert.equal((await snapshot()).reserve, 0, "temporary space remained at the top");
 
   // Native keyboard activation must take the same path as pointer activation.
-  const firstSummary = pane.locator(".engraving-section > summary").first();
+  const firstSummary = pane.locator(".retention-fixture > summary").first();
   await firstSummary.evaluate((summary) => { summary.focus(); summary.click(); });
   await content.evaluate((scroll) => { scroll.scrollTop = scroll.scrollHeight; });
   const keyboardBefore = await snapshot();
@@ -110,7 +133,7 @@ try {
   await content.evaluate((scroll) => { scroll.scrollTop = 0; });
   await firstSummary.evaluate((summary) => summary.click());
   await page.waitForTimeout(30);
-  const lastSummary = pane.locator(".engraving-section > summary").last();
+  const lastSummary = pane.locator(".retention-fixture > summary").last();
   await lastSummary.click();
   await content.evaluate((scroll) => { scroll.scrollTop = scroll.scrollHeight; });
   const shortBefore = await snapshot();
@@ -187,6 +210,7 @@ try {
       `hint did not occupy its own line: ${JSON.stringify(layout)}`);
   };
   await page.locator("#btn-score-settings").click();
+  await pane.getByRole("tab", { name: "谱型与声部" }).click();
   await checkKeyboardLabel();
   const keyLabel = pane.locator(".slash-settings-body .modal-row:has(> input[type=checkbox])")
     .filter({ hasText: "谱面显示键盘按键" }).locator("input[type=checkbox]");
@@ -199,6 +223,7 @@ try {
   assert.equal(await pane.getByLabel("作曲", { exact: true }).inputValue(), "作曲者");
   assert(await keyLabel.isChecked(), "header update cleared unrelated unsaved input");
   await page.setViewportSize({ width: 390, height: 700 });
+  await pane.getByRole("tab", { name: "谱型与声部" }).click();
   await checkKeyboardLabel();
   await pane.getByRole("button", { name: "取消", exact: true }).click();
   await page.waitForFunction(() => document.getElementById("inspector-pane").hidden);

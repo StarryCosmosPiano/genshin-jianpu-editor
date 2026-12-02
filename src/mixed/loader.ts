@@ -2010,7 +2010,7 @@ export function loadMixedXml(xmlText: string, options: MixedOptions): MixedScore
 
   // Pre-create MeasureInfo array
   const partEls = elems(root, "part");
-  const numMeasures = partEls[0] ? elems(partEls[0], "measure").length : 0;
+  const numMeasures = partEls.reduce((count, part) => Math.max(count, elems(part, "measure").length), 0);
   for (let i = 0; i < numMeasures; i++) {
     const mif = new MeasureInfo();
     mif.index = i;
@@ -2027,9 +2027,16 @@ export function loadMixedXml(xmlText: string, options: MixedOptions): MixedScore
 
   // Load per-part data
   for (let i = 0; i < partEls.length; i++) {
-    const pl = new PartLoader(score.parts[i], score, partEls[i]);
+    const part = score.parts[i];
+    const pl = new PartLoader(part, score, partEls[i]);
     pl.load();
     pl.linkLyrics();
+    // Vertical layout walks every staff on the shared measure grid. A part
+    // that has already ended contributes an empty cell without written notes.
+    while (part.measures.length < numMeasures) {
+      const index = part.measures.length;
+      part.newMeasure().measureInfo = score.measures[index];
+    }
   }
 
   // Staff order

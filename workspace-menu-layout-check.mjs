@@ -28,8 +28,8 @@ try {
           header: !!node.closest("#app-header"), visible: !!rect.height };
       };
       const toolbar = document.getElementById("toolbar");
-      return { menus: ["btn-midi-input", "btn-score-settings", "btn-layout-style", "staff-view-toolbar"].map(box),
-        toolbar: box("toolbar"), controls: ["btn-chord-mode", "btn-undo", "btn-redo", "btn-play"].map(box),
+      return { menus: ["btn-midi-input", "btn-score-settings", "btn-layout-style", "btn-command-palette"].map(box),
+        toolbar: box("toolbar"), view: box("score-view-switch"), controls: ["btn-chord-mode", "btn-undo", "btn-redo", "btn-play"].map(box),
         bodyOverflow: document.documentElement.scrollWidth > innerWidth + 1,
         toolOverflow: toolbar.scrollWidth > toolbar.clientWidth + 1 };
     });
@@ -39,6 +39,8 @@ try {
       assert.ok(item.header && item.visible && item.bottom <= geometry.toolbar.y + 1, `${width}: ${item.id} belongs above editing tools`);
       assert.ok(item.x >= 0 && item.right <= width + 1, `${width}: ${item.id} clipped`);
     }
+    assert.ok(geometry.view.visible && geometry.view.y >= geometry.toolbar.y && geometry.view.bottom <= geometry.toolbar.bottom
+      && geometry.view.x >= 0 && geometry.view.right <= width, `${width}: view switch must fit in the editing toolbar`);
     for (let i = 1; i < geometry.controls.length; i++)
       assert.ok(geometry.controls[i - 1].right <= geometry.controls[i].x + 1, `${width}: edit controls overlap`);
   }

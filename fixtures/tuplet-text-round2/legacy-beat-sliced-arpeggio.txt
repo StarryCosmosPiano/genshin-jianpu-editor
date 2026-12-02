@@ -1,0 +1,16 @@
+键盘谱
+// 每行一小节，/ 分隔拍组；未识别的其他文字作为注释保留。
+标题 = 键盘谱
+1 = C
+4/4拍：
+速度 = 每分钟90四分音符(90 BPM)
+. = 16分音符
+花括号 = 琶音（括号内两个及以上音按滚奏和弦处理）
+方括号 = 三连音（括号内三个时值按 3:2 压缩）
+竖线括号 = 倚音（装饰音不增加小节拍长）
+尖括号 = 细分（最低时值再除以2并计入拍长）
+圆括号 = 和弦（括号内音符同时发声）
+
+[(⁣⁣N{⁣D⁣G})..⁣A.⁣N..(⁣D⁣G).]/[..⁣A⁣⁣0⁣N..⁣A.]/[(⁣D⁣G)..⁣A.⁣N.⁣⁣0.(⁣D⁣G).]/[..⁣A.⁣N...]/
+
+// @jpeditor {"v":2,"vc":2,"k":"k","kl":false,"kz":false,"kh":false,"n":"","bpm":90,"bu":"quarter","f":0,"m":[4,4],"s":{".":16},"ms":false,"sp":null,"nd":null,"er":false,"ri":true,"b":"a","q":"t","vb":"g","x":"s","p":"c","o":"pitch-asc","i":"钢琴","an":[{"type":"triplet","part":1,"voice":2,"measure":0,"offset":0,"scope":"voice","end":4,"members":[2,2,2],"memberRests":[false,true,true],"restoreUnit":4,"ordinary":[{"part":0,"offset":0,"duration":0.25,"rest":false},{"part":0,"offset":0.25,"duration":0.25,"rest":false},{"part":0,"offset":0.5,"duration":0.25,"rest":false},{"part":0,"offset":0.75,"duration":0.25,"rest":false},{"part":0,"offset":1.25,"duration":0.25,"rest":false},{"part":0,"offset":1.5,"duration":0.25,"rest":false},{"part":0,"offset":1.75,"duration":0.25,"rest":false},{"part":0,"offset":2,"duration":0.25,"rest":false},{"part":0,"offset":2.25,"duration":0.25,"rest":false},{"part":0,"offset":2.5,"duration":0.25,"rest":false},{"part":0,"offset":2.75,"duration":0.25,"rest":false},{"part":0,"offset":3.25,"duration":0.25,"rest":false},{"part":0,"offset":3.5,"duration":0.5,"rest":false}],"beatSlices":true}]}

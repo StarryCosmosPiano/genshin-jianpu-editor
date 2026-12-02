@@ -10,6 +10,7 @@ import { staffBracePathD } from "../layout/brace";
 import { isTauriRuntime } from "./fileio";
 import {
   DEFAULT_ENGRAVING_STYLE,
+  DEFAULT_SCORE_FONT_SIZE,
   ENGRAVING_STYLE_RANGES,
   normalizeEngravingStyle,
   type EngravingStyle,
@@ -691,6 +692,7 @@ export function showEngravingStyleDialog(app: App): void {
   controls.className = "engraving-controls";
   const numericInputs = new Map<NumericStyleKey, HTMLInputElement>();
   const numericTouched = new Set<NumericStyleKey>();
+  let numericBaseline = original;
   const outputs = new Map<NumericStyleKey, HTMLOutputElement>();
   const formatters = new Map<NumericStyleKey, (value: number) => string>();
 
@@ -963,6 +965,7 @@ export function showEngravingStyleDialog(app: App): void {
   const readStyle = (): EngravingStyle => {
     const value = {
       ...original,
+      connectBarlines: app.engravingStyle.connectBarlines,
       numberBold: bold.checked,
       tieContinuationGray: tieContinuationGray.checked,
       rhythmicSpacingEnabled: rhythmicSpacingEnabled.checked,
@@ -973,7 +976,7 @@ export function showEngravingStyleDialog(app: App): void {
       rhythmGuideDotted: rhythmGuideDotted.checked,
     } as EngravingStyle;
     for (const [key, input] of numericInputs) {
-      value[key] = numericTouched.has(key) ? parseFloat(input.value) : original[key];
+      value[key] = numericTouched.has(key) ? parseFloat(input.value) : numericBaseline[key];
     }
     return normalizeEngravingStyle(value);
   };
@@ -1026,8 +1029,10 @@ export function showEngravingStyleDialog(app: App): void {
     rhythmGuideDivision.value = String(style.rhythmGuideDivision);
     rhythmGuideDotted.checked = style.rhythmGuideDotted;
     rhythmGuideDivision.disabled = style.rhythmGuideMode !== "manual";
+    // Range inputs round to their display step. Preserve exact preset values until edited.
+    numericBaseline = style;
+    numericTouched.clear();
     for (const [key, input] of numericInputs) {
-      numericTouched.add(key);
       input.value = String(style[key]);
     }
   };
@@ -1185,7 +1190,7 @@ export function showEngravingStyleDialog(app: App): void {
   });
   reset.onclick = () => {
     writeStyle(normalizeEngravingStyle(DEFAULT_ENGRAVING_STYLE));
-    writeRender({ ...originalRender, pageW: 595, pageH: 842, fontSize: 28, titleSize: 48, creditSize: 36 });
+    writeRender({ ...originalRender, pageW: 595, pageH: 842, fontSize: DEFAULT_SCORE_FONT_SIZE, titleSize: 48, creditSize: 36 });
     linesPerPage.value = "";
     hideBarNum.checked = false;
     refresh();

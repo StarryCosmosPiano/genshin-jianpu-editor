@@ -1,0 +1,203 @@
+{
+  "schema": "yuanqin-video-verification-v1",
+  "passed": true,
+  "implementation": "standalone-local-renderer",
+  "originalQqHostModified": false,
+  "startedAt": "2026-11-04T05:35:17.598Z",
+  "elapsedMs": 433688,
+  "timeoutMs": 3600000,
+  "sourceSha256": "5408ac41e8d0175283b21fdffc11f1ee8fd041db6d706072c6367d41c763d9d7",
+  "sourceUnchanged": true,
+  "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+  "noteCount": 2160,
+  "durationQuarter": 285.25,
+  "musicDurationSeconds": 234.45205479452054,
+  "videoDurationSeconds": 236.5,
+  "midiPpq": 960,
+  "midiTimingMaxErrorSeconds": 0.000054705479470840146,
+  "fps": 20,
+  "width": 1280,
+  "height": 720,
+  "frameCount": 4730,
+  "visualAudit": {
+    "representedNotes": 2160,
+    "silentFrames": 40,
+    "nonBaselineSilentFrames": 0,
+    "finalFrameMatchesBaseline": true,
+    "baselineSha256": "95954eb628f7292ba7f691bb1cefe02ba44c451a7cca8984febada3954158ff9",
+    "pageErrors": [],
+    "maximumVisualTimingQuantizationSeconds": 0.05
+  },
+  "audio": {
+    "schema": "yuanqin-video-audio-v1",
+    "origin": "New independent video-export audio helper; original QQ Bot host is not present.",
+    "input": {
+      "midiFile": "render-input.mid",
+      "midiSha256": "7cca1b679f0e810a9af805d2088440e4d635f52c8585fc9c008c7bc7bf767c9e",
+      "eventSha256": "b0ed823729ee622115595856fa720356a18d7ee58a40fef86b1773ec6a119549",
+      "noteCount": 2160,
+      "channels": [
+        0,
+        1
+      ],
+      "durationSeconds": 234.45205479452054,
+      "soundfontFile": "Windsong-Lyre.sf2",
+      "soundfontSha256": "27e348b6c0aeeb0b24dee4bc78a790bb7152e438174ee2a83c31046798041fbc",
+      "soundfontSizeBytes": 11845492
+    },
+    "engine": {
+      "name": "FluidSynth fast offline file renderer",
+      "version": "FluidSynth runtime version 2.3.4\nCopyright (C) 2000-2023 Peter Hanappe and others.\nDistributed under the LGPL license.\nSoundFont(R) is a registered trademark of Creative Technology Ltd.\n\nFluidSynth executable version 2.3.4\nSample type=double\nsocket(): Operation not permitted\nsocket(): Operation not permitted",
+      "ffmpeg": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+      "sampleRate": 48000,
+      "channels": 2,
+      "gain": 0.2,
+      "chorus": false,
+      "reverb": false,
+      "midiTimingSource": "sample"
+    },
+    "velocityPolicy": "100 preferred; render/select 127 only when the 100 candidate is below -20 LUFS.",
+    "midiIntegrity": "Only positive note-on velocity bytes changed; all timing, channel, note-off and tempo bytes preserved.",
+    "candidates": [
+      {
+        "velocity": 100,
+        "loudness": {
+          "integratedLufs": -29.41,
+          "truePeakDbtp": -14.96,
+          "loudnessRangeLu": 11.4,
+          "thresholdLufs": -40.01,
+          "targetOffsetDb": -1.34,
+          "raw": {
+            "input_i": "-29.41",
+            "input_tp": "-14.96",
+            "input_lra": "11.40",
+            "input_thresh": "-40.01",
+            "output_i": "-14.66",
+            "output_tp": "-2.50",
+            "output_lra": "6.50",
+            "output_thresh": "-24.88",
+            "normalization_type": "dynamic",
+            "target_offset": "-1.34"
+          }
+        },
+        "elapsedSeconds": 14.161311356,
+        "modifiedMidiSha256": "7cca1b679f0e810a9af805d2088440e4d635f52c8585fc9c008c7bc7bf767c9e",
+        "noteCount": 2160
+      },
+      {
+        "velocity": 127,
+        "loudness": {
+          "integratedLufs": -25.31,
+          "truePeakDbtp": -10.86,
+          "loudnessRangeLu": 11.4,
+          "thresholdLufs": -35.92,
+          "targetOffsetDb": -1.34,
+          "raw": {
+            "input_i": "-25.31",
+            "input_tp": "-10.86",
+            "input_lra": "11.40",
+            "input_thresh": "-35.92",
+            "output_i": "-14.66",
+            "output_tp": "-2.50",
+            "output_lra": "6.50",
+            "output_thresh": "-24.88",
+            "normalization_type": "dynamic",
+            "target_offset": "-1.34"
+          }
+        },
+        "elapsedSeconds": 14.185401582999999,
+        "modifiedMidiSha256": "213cc458b734ffeb75b3786d921c1c12a0b38d57cb7e571642a7328151e79b23",
+        "noteCount": 2160
+      }
+    ],
+    "selectedVelocity": 127,
+    "normalization": {
+      "targetIntegratedLufs": -16,
+      "targetTruePeakDbtp": -2.5,
+      "targetLoudnessRangeLu": 11,
+      "method": "FFmpeg loudnorm two-pass"
+    },
+    "output": {
+      "file": "audio.wav",
+      "format": "48 kHz stereo 32-bit float PCM",
+      "durationSeconds": 236.5,
+      "musicalDurationSeconds": 234.45205479452054,
+      "tailSeconds": 2.047945205479465,
+      "sampleCount": 11352000,
+      "sha256": "41c63f3c935d611f726d033e4eca48b2117846e904cc9897ece7f3772d74f082",
+      "loudness": {
+        "integratedLufs": -15.87,
+        "truePeakDbtp": -2.49,
+        "loudnessRangeLu": 7,
+        "thresholdLufs": -26.14,
+        "targetOffsetDb": -0.03,
+        "raw": {
+          "input_i": "-15.87",
+          "input_tp": "-2.49",
+          "input_lra": "7.00",
+          "input_thresh": "-26.14",
+          "output_i": "-15.97",
+          "output_tp": "-2.50",
+          "output_lra": "6.30",
+          "output_thresh": "-26.17",
+          "normalization_type": "dynamic",
+          "target_offset": "-0.03"
+        }
+      }
+    },
+    "validation": {
+      "stereo": true,
+      "sampleRate": true,
+      "duration": true,
+      "integratedLoudness": true,
+      "truePeak": true
+    },
+    "allChecksPassed": true,
+    "elapsedSeconds": 44.940759072,
+    "soundfontBundled": false
+  },
+  "outputs": {
+    "mp4": {
+      "passed": true,
+      "file": "performance.mp4",
+      "bytes": 12745295,
+      "sha256": "fcded03400af497df372fae65455846e169e4b47ef87f9c0fe17f697aab943a7",
+      "durationSeconds": 236.5,
+      "frameCount": 4730,
+      "videoCodec": "h264",
+      "audioCodec": "aac",
+      "stereoChannels": 2,
+      "sampleRate": 48000,
+      "loudness": {
+        "integratedLufs": -15.88,
+        "truePeakDbtp": -2.44,
+        "loudnessRangeLu": 7
+      },
+      "alpha": null,
+      "fullDecodePassed": true
+    },
+    "webm": {
+      "passed": true,
+      "file": "performance-transparent.webm",
+      "bytes": 12463562,
+      "sha256": "caa4a7aa66bc161ab0a14d5b0b83a0a8c988a359b1a54ee084c1c16bb3db701d",
+      "durationSeconds": 236.508,
+      "frameCount": 4730,
+      "videoCodec": "vp9",
+      "audioCodec": "opus",
+      "stereoChannels": 2,
+      "sampleRate": 48000,
+      "loudness": {
+        "integratedLufs": -15.87,
+        "truePeakDbtp": -2.25,
+        "loudnessRangeLu": 7
+      },
+      "alpha": {
+        "decoded": true,
+        "minimum": 0,
+        "maximum": 255
+      },
+      "fullDecodePassed": true
+    }
+  }
+}

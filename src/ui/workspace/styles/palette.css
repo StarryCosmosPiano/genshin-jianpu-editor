@@ -1,0 +1,122 @@
+/* ==========================================================================
+   command palette (Ctrl K)
+   ========================================================================== */
+
+html:root .o-palette-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 13500;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: min(14vh, 120px) 16px 16px;
+  background: var(--o-scrim);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: o-fade 120ms var(--o-ease);
+}
+html:root[data-theme="dark"] .o-palette-layer { background: rgb(0 0 0 / 0.5); }
+html:root .o-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: min(560px, calc(100dvh - 32px - min(14vh, 120px)));
+  overflow: hidden;
+  border: 1px solid var(--o-line);
+  border-radius: 18px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  box-shadow: var(--o-shadow-3);
+  animation: o-rise 160ms var(--o-ease);
+}
+html:root .o-palette__field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--o-line);
+  --o-icon: var(--oi-search);
+}
+html:root .o-palette__field .o-ic { width: 18px; height: 18px; color: var(--o-muted); }
+html:root .o-palette__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 54px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--o-ink);
+  font: 500 16px/1 var(--o-font-ui);
+}
+html:root .o-palette__input::placeholder { color: var(--o-faint); }
+html:root .o-palette__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 6px 8px;
+  overflow-y: auto;
+  list-style: none;
+  scroll-padding: 8px;
+}
+html:root .o-palette__group {
+  padding: 12px 12px 5px;
+  color: var(--o-faint);
+  font: 600 11.5px/1 var(--o-font-ui);
+  letter-spacing: 0.06em;
+}
+html:root .o-palette__item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 11px;
+  color: var(--o-ink);
+  cursor: pointer;
+}
+html:root .o-palette__item .o-ic { width: 18px; height: 18px; color: var(--o-muted); }
+html:root .o-palette__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+html:root .o-palette__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 550; }
+html:root .o-palette__hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--o-muted); font-size: 11.5px; }
+html:root .o-palette__keys { display: inline-flex; gap: 3px; }
+html:root .o-palette__item.is-active { background: var(--o-purple-wash); }
+html:root .o-palette__item.is-active .o-ic { color: var(--o-purple-line); }
+html:root .o-palette__item.is-active .o-palette__label { color: var(--o-purple-ink); }
+html:root .o-palette__item[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+html:root .o-palette__item mark { background: none; color: var(--o-purple-ink); font-weight: 700; }
+html:root .o-palette__empty { padding: 28px 16px 34px; color: var(--o-muted); text-align: center; }
+html:root .o-palette__foot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--o-line);
+  background: var(--o-surface-2);
+  color: var(--o-muted);
+  font-size: 11.5px;
+}
+html:root .o-palette__foot span { display: inline-flex; align-items: center; gap: 5px; }
+
+html:root .o-palette__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--o-muted);
+  cursor: pointer;
+}
+html:root .o-palette__close::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--oi-close) center / 100% no-repeat;
+  mask: var(--oi-close) center / 100% no-repeat;
+}
+html:root .o-palette__close:hover { background: var(--o-hover); color: var(--o-ink); }

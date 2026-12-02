@@ -1,6 +1,7 @@
 import { Fraction } from "../common/fraction";
-import { Chord, KeyMark, MusicCommon, Note, Score } from "./score";
+import { AccidentalStat, alignJpwWrittenAccidentals, Chord, KeyMark, MusicCommon, Note, Score } from "./score";
 import { chordArpeggioNoteGroups, setChordArpeggioPitchGroups } from "./arpeggio";
+import { spellPitch } from "./musicxml-export";
 
 function anchorCompare(
   left: { measure: number; offset: Fraction },
@@ -38,10 +39,8 @@ function inRange(
 /**
  * Apply a local key change while preserving the visible numbered degree.
  *
- * `number`, `jpOctave` and `jpAlter` are intentionally untouched. Only the
- * sounding MIDI pitch is moved, and only until the next precise KeyMark. A
- * tie whose root attack predates the anchor is left untouched so a sustained
- * note is not silently re-tuned in the middle of its chain.
+ * An attack retains its scale degree. Every continuation retains the root's
+ * sounding pitch, including when its written segment crosses either key boundary.
  */
 export function applyKeyChangeKeepingDegrees(
   score: Score,
@@ -84,7 +83,7 @@ export function applyKeyChangeKeepingDegrees(
       measure.keyChange = measureIndex > 0;
     }
   }
-  if (delta === 0) return true;
+  if (oldFifths === fifths) return true;
 
   // Capture written note identities before transposing any member. Pitch-only
   // matching afterwards can attach a wave to a different, unselected unison.
@@ -104,17 +103,49 @@ export function applyKeyChangeKeepingDegrees(
   });
 
   for (const scorePart of score.parts) {
+    let keyIndex = 0;
+    const tieMoves = new Map<Note, boolean>();
     for (const measure of scorePart.measures) {
-      for (const entry of measure.entries) {
-        if (!(entry instanceof Chord)) continue;
+      if (inRange({ measure: measure.index, offset: new Fraction(0) }, start, next)) measure.key.fifths = fifths;
+      let activeFifths = score.keyMarks[keyIndex - 1]?.fifths ?? measure.key.fifths;
+      let written: Record<string, number> = {};
+      let rewriteAccidentals = false;
+      const entries = measure.entries.filter((entry): entry is Chord => entry instanceof Chord)
+        .sort((a, b) => a.position.compareTo(b.position));
+      for (const entry of entries) {
+        const position = { measure: measure.index, offset: entry.position };
+        while (keyIndex < score.keyMarks.length && anchorCompare(score.keyMarks[keyIndex], position) <= 0) {
+          activeFifths = score.keyMarks[keyIndex++].fifths;
+          written = {};
+          rewriteAccidentals = false;
+        }
+        const tonic = MusicCommon.getBasePitch(MusicCommon.keyNameOfFifths(activeFifths));
+        const within = inRange(position, start, next);
         for (const note of [...entry.notes, ...entry.graceNotes]) {
           if (note.rest || note.softDeleted) continue;
-          const position = absolutePosition(note);
-          if (!inRange(position, start, next)) continue;
-          const root = tieRoot(note);
-          if (anchorCompare(absolutePosition(root), start) < 0) continue;
-          note.pitch += delta;
+          // Chords are in score order. Propagate the attack's decision down a
+          // held chain without walking back to its root for every segment.
+          const move = note.tiePrev ? tieMoves.get(note) ?? inRange(absolutePosition(tieRoot(note)), start, next) : within;
+          tieMoves.delete(note);
+          if (note.tieNext) tieMoves.set(note.tieNext, move);
+          if (!within && !move) continue;
+          if (move) note.pitch += delta;
+          rewriteAccidentals = true;
+          if (move !== within) {
+            const sounding = new Note(entry);
+            sounding.pitch = note.pitch;
+            Object.assign(note, spellPitch(sounding, activeFifths));
+            note.init(activeFifths, new AccidentalStat(activeFifths));
+          } else {
+            // The movable degree is fixed; derive the new letter and absolute
+            // alteration so staff/MusicXML spelling agrees with JPW playback.
+            note.step = MusicCommon.jpToStep(note.number, tonic, activeFifths);
+            const relative = note.pitch - tonic - 12 * note.jpOctave - MusicCommon.stepToPitch(note.number);
+            note.alter = MusicCommon.getAlter(note.step, activeFifths) + relative;
+            note.octave = (note.pitch - note.alter - MusicCommon.stepToPitch(note.step)) / 12 - 1;
+          }
         }
+        alignJpwWrittenAccidentals(entry, tonic, written, rewriteAccidentals);
       }
     }
   }

@@ -93,14 +93,15 @@ export function synchronizeSlashMetadata(
 ): string | null {
   const beforeRows = slashScoreSourceRows(previous, selectedOptions.kind).map((row) => row.text);
   const afterRows = slashScoreSourceRows(text, selectedOptions.kind).map((row) => row.text);
-  if (JSON.stringify(beforeRows) === JSON.stringify(afterRows)) return text;
+  const sameRowCount = beforeRows.length === afterRows.length;
+  if (sameRowCount && beforeRows.every((row, index) => row === afterRows[index])) return text;
   // A normal pitch edit has no metadata consequence unless an explicit
   // arpeggio stores its selected pitches. Avoid parsing a large score in the
   // synchronous keystroke filter just to emit the identical timing footer.
   const existingFooter = metadataLine.exec(text)?.[0];
   if (existingFooter && !existingFooter.includes('"cross-arpeggio"')
-    && JSON.stringify(beforeRows.map((row) => slashPitchShape(row, selectedOptions)))
-      === JSON.stringify(afterRows.map((row) => slashPitchShape(row, selectedOptions)))) return text;
+    && sameRowCount && beforeRows.every((row, index) => row === afterRows[index]
+      || slashPitchShape(row, selectedOptions) === slashPitchShape(afterRows[index], selectedOptions))) return text;
   const options = editableSlashOptions(text, selectedOptions);
   const syntax = scanSlashTextSyntax(text, options);
   if (!syntax.complete) return null;
@@ -229,7 +230,7 @@ export function slashMetadataSync(readContext: () => {
       if (!transaction.docChanged) return value;
       const context = readContext();
       const text = transaction.newDoc.toString();
-      if (context.format === "jpw" || !context.options || scanSlashTextSyntax(text, context.options).complete) {
+      if (context.format === "jpw" || !context.options || scanSlashTextSyntax(text, context.options, false).complete) {
         return { text, mapping: ChangeSet.empty(transaction.newDoc.length).desc };
       }
       return { text: value.text, mapping: value.mapping.composeDesc(transaction.changes.desc) };

@@ -68,6 +68,10 @@ export function activeInspectorId(): string | null {
   return current?.id ?? null;
 }
 
+export function hasInspectorDraft(): boolean {
+  return current?.isDirty() ?? false;
+}
+
 /** Close without prompting after the caller has already resolved any draft. */
 export function closeInspector(): void {
   if (!current) return;
@@ -81,7 +85,7 @@ if (typeof document !== "undefined") document.addEventListener("editor:document-
 export function requestCloseInspector(): Promise<boolean> {
   if (!current) return Promise.resolve(true);
   if (pendingClose) return pendingClose;
-  if (!current.isDirty()) {
+  if (!hasInspectorDraft()) {
     return discard(true).then(() => true);
   }
 

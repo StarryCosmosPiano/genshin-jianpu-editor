@@ -157,15 +157,16 @@ export class JinpuPainter {
   noteGroupEls(
     chord: Chord,
     note: Note,
+    nodes = this.nodeMap,
   ): Array<{ page: number; verse: number; element: SVGGElement }> {
     const result: Array<{ page: number; verse: number; element: SVGGElement }> = [];
     const index = chord.notes.indexOf(note);
     for (const hit of this.chordItem.get(chord) ?? []) {
       const entry = hit.item.data;
-      let element = this.nodeMap.get(hit.item) ?? null;
+      let element = nodes.get(hit.item) ?? null;
       if (entry instanceof NoteEntry) {
         const item = index >= 0 ? entry.numbers[index] : entry.graceItems.get(note);
-        if (item) element = this.nodeMap.get(item) ?? element;
+        if (item) element = nodes.get(item) ?? element;
       }
       if (element) result.push({ page: hit.page, verse: hit.verse, element });
     }
@@ -175,11 +176,12 @@ export class JinpuPainter {
   /** Rendered groups whose layout item carries the given score-model object. */
   itemGroupsForData(
     data: unknown,
+    nodes = this.nodeMap,
   ): Array<{ page: number; item: PageItem; element: SVGGElement }> {
     const result: Array<{ page: number; item: PageItem; element: SVGGElement }> = [];
     const walk = (item: PageItem, page: number): void => {
       if (item.data === data) {
-        const element = this.nodeMap.get(item);
+        const element = nodes.get(item);
         if (element) result.push({ page, item, element });
       }
       for (const child of item.children) walk(child, page);
@@ -262,11 +264,11 @@ export class JinpuPainter {
   }
 
   /** Exporting an unmounted page must not replace interactive DOM bindings. */
-  renderDetachedPage(pageIndex: number): SVGSVGElement {
+  renderDetachedPage(pageIndex: number, nodes = new WeakMap<PageItem, SVGGElement>()): SVGSVGElement {
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "score-page");
     svg.setAttribute("viewBox", `0 0 ${this.pageWidth} ${this.pageHeight}`);
-    svg.appendChild(renderPageItem(this.layout.pages[pageIndex], new WeakMap(), new WeakMap()));
+    svg.appendChild(renderPageItem(this.layout.pages[pageIndex], nodes, new WeakMap()));
     return svg;
   }
 
@@ -300,7 +302,8 @@ export class JinpuPainter {
   /** Release offscreen SVG trees without throwing away score/layout geometry. */
   retainCachedPages(pages: ReadonlySet<number>): void {
     const release = (node: CachedPageItem): void => {
-      this.nodeMap.delete(node.item);
+      // A retained system may already have been rebound on a different page.
+      if (this.nodeMap.get(node.item) === node.group) this.nodeMap.delete(node.item);
       node.children.forEach(release);
     };
     this.pageCache.forEach((cached, index) => {

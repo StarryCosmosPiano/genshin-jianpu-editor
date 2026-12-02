@@ -35,13 +35,7 @@ export class Clef {
 export class Key {
   fifths = 0;
   get name(): string {
-    const wr = "CDEFGAB";
-    const b = (4 * this.fifths + 28) % 7;
-    let res = "";
-    if (this.fifths < -1) res += "b";
-    else if (this.fifths === 7) res += "#";
-    res += wr[b];
-    return res;
+    return MusicCommon.keyNameOfFifths(this.fifths);
   }
 }
 
@@ -51,27 +45,40 @@ export class Lyric {
   refrain = false;
 }
 
-export function doPairTuplet(tupletNotes: Note[]): void {
-  for (let i = 0; i < Math.floor(tupletNotes.length / 2); i++) {
-    const a = tupletNotes[2 * i];
-    const b = tupletNotes[2 * i + 1];
-    const tup = new Tuplet(a, b);
-    // MusicXML may expose only the first/last notes of a tuplet. Bind every
-    // note in the same chord range so cursor editing does not fall back to
-    // binary timing when it lands on a middle member.
-    const measure = a.chord.measure === b.chord.measure ? a.chord.measure : null;
-    const low = a.absoluteTick.compareTo(b.absoluteTick) <= 0 ? a.absoluteTick : b.absoluteTick;
-    const high = a.absoluteTick.compareTo(b.absoluteTick) <= 0 ? b.absoluteTick : a.absoluteTick;
-    const members = measure
-      ? measure.entries.flatMap((entry) => entry instanceof Chord ? entry.notes : [])
-        .filter((note) => note.absoluteTick.compareTo(low) >= 0
-          && note.absoluteTick.compareTo(high) <= 0)
-      : [a, b];
-    for (const note of [...new Set([a, b, ...members])]) note.tuplet = tup;
-    tup.writtenUnit = b.chord.duration
-      ? b.chord.duration.timesInt(tup.ratioNumerator).divInt(tup.ratioDenominator)
-      : null;
-    tup.refreshTiming();
+export function doPairTuplet(tupletNotes: Note[], part?: Part,
+  ratios: ReadonlyMap<Chord, { actual: number; normal: number }> = new Map()): void {
+  const pending = new Map<number, Note>();
+  // Older callers pass endpoint pairs directly, without flags.
+  if (tupletNotes.every(note => !note.tupletBegin && !note.tupletEnd)) {
+    for (let i = 0; i + 1 < tupletNotes.length; i += 2) {
+      tupletNotes[i].tupletBegin = true;
+      tupletNotes[i + 1].tupletEnd = true;
+    }
+  }
+  const boundaries = [...new Set(tupletNotes.map(note => note.chord))]
+    .sort((a, b) => a.measure.index - b.measure.index || a.position.compareTo(b.position));
+  for (const chord of boundaries) {
+    const begin = chord.notes.find(note => note.tupletBegin);
+    const end = chord.notes.find(note => note.tupletEnd);
+    if (begin) pending.set(chord.voice, begin);
+    const first = pending.get(chord.voice);
+    if (!end || !first) continue;
+    pending.delete(chord.voice);
+    const ratio = ratios.get(first.chord) ?? ratios.get(chord);
+    const group = new Tuplet(first, end, ratio?.actual, ratio?.normal, part);
+    const measures = first.chord.measure === chord.measure ? [chord.measure]
+      : part?.measures.slice(first.chord.measure.index, chord.measure.index + 1) ?? [first.chord.measure, chord.measure];
+    for (const measure of measures) for (const entry of measure.entries) {
+      if (!(entry instanceof Chord) || entry.voice !== chord.voice
+        || (measure === first.chord.measure && entry.position.compareTo(first.chord.position) < 0)
+        || (measure === chord.measure && entry.position.compareTo(chord.position) > 0)) continue;
+      for (const note of entry.notes) {
+        note.tuplet = group;
+        note.tupletBegin = entry === first.chord;
+        note.tupletEnd = entry === chord;
+      }
+    }
+    group.refreshTiming();
   }
 }
 
@@ -79,12 +86,13 @@ export class ParserTemp {
   slurStart: Chord | null = null;
   tieNotes: Note[] = [];
   tupletNotes: Note[] = [];
+  tupletRatios = new Map<Chord, { actual: number; normal: number }>();
   constructor(public playData: PlayData) {}
 
-  pairTuplet(): void {
-    this.tupletNotes.sort((a, b) => a.absoluteTick.compareTo(b.absoluteTick));
-    doPairTuplet(this.tupletNotes);
+  pairTuplet(part?: Part): void {
+    doPairTuplet(this.tupletNotes, part, this.tupletRatios);
     this.tupletNotes = [];
+    this.tupletRatios.clear();
   }
 
   pairTie(): void {
@@ -121,6 +129,15 @@ export class BeamGroup {
   }
 }
 
+export const INPUT_TUPLET_COUNTS = [3, 5, 6, 7, 9] as const;
+export type InputTupletCount = typeof INPUT_TUPLET_COUNTS[number];
+
+/** Number of equal written units occupied by the usual binary-meter tuplet. */
+export function standardTupletDenominator(count: number): number {
+  if (!Number.isInteger(count) || count < 2) throw new Error("SCORE_TUPLET_COUNT_INVALID");
+  return 2 ** Math.floor(Math.log2(count - 1));
+}
+
 export class Tuplet {
   /**
    * Editable slash-score ownership.  A tuplet created from the score input
@@ -132,8 +149,8 @@ export class Tuplet {
   voiceIndex: number | null = null;
   scope: "voice" | "all" = "all";
   /** Written-to-real ratio. A normal triplet writes 3 values in the time of 2. */
-  ratioNumerator = 3;
-  ratioDenominator = 2;
+  ratioNumerator: number;
+  ratioDenominator: number;
   /** The actual timeline range occupied by this tuplet, when known. */
   actualStart: Fraction | null = null;
   actualEnd: Fraction | null = null;
@@ -151,7 +168,12 @@ export class Tuplet {
   constructor(
     public first: Note,
     public last: Note,
+    count = 3,
+    normal = standardTupletDenominator(count),
+    private readonly part?: Part,
   ) {
+    this.ratioNumerator = count;
+    this.ratioDenominator = normal;
     // A complete 3:2 span may be notated as one combined member (for
     // example three written sixteenths merged into one dotted eighth).  In
     // that spelling the same note legitimately carries both boundary flags.
@@ -161,11 +183,15 @@ export class Tuplet {
 
   /** Chords carrying this Tuplet, including explicit rest members. */
   memberChords(): Chord[] {
-    const measure = this.first.chord.measure;
-    return measure.entries
+    const first = this.first.chord.measure;
+    const last = this.last.chord.measure;
+    const measures = first === last ? [first] : this.part
+      ? this.part.measures.slice(this.part.measures.indexOf(first), this.part.measures.indexOf(last) + 1)
+      : [first, last];
+    return measures.flatMap(measure => measure.entries
       .filter((entry): entry is Chord => entry instanceof Chord
         && entry.notes.some((note) => note.tuplet === this))
-      .sort((left, right) => left.position.compareTo(right.position));
+      .sort((left, right) => left.position.compareTo(right.position)));
   }
 
   /** Refresh the cached actual range and written member unit from members. */
@@ -175,7 +201,8 @@ export class Tuplet {
     const first = members[0];
     const last = members[members.length - 1];
     this.actualStart = first.position;
-    this.actualEnd = last.position.plus(last.duration ?? new Fraction(0));
+    this.actualEnd = last.measure.position.minus(first.measure.position)
+      .plus(last.position).plus(last.duration ?? new Fraction(0));
     if (this.writtenUnit === null) {
       const span = this.actualEnd.minus(this.actualStart);
       if (span.compareTo(new Fraction(0)) > 0) {
@@ -197,6 +224,29 @@ export class Tuplet {
   }
 }
 
+/** Choose a tick division that exactly represents all notated boundaries.
+ * Keep the established default whenever it already divides every fraction. */
+export function scoreTickDivision(score: Score, preferred: number, maximum: number): number {
+  let needed = 1;
+  const include = (value: Fraction | undefined): void => {
+    if (value && needed <= maximum && needed % value.denominator !== 0) {
+      needed *= new Fraction(value.denominator, needed).numerator;
+    }
+  };
+  for (const part of score.parts) for (const measure of part.measures) {
+    include(measure.position);
+    include(measure.duration);
+    for (const entry of measure.entries) {
+      include(entry.position);
+      include(entry.duration);
+    }
+  }
+  for (const mark of [...score.tempoMarks, ...score.textMarks, ...score.keyMarks]) include(mark.offset);
+  if (!Number.isSafeInteger(needed) || needed > maximum) return preferred;
+  const compatible = needed * new Fraction(preferred, needed).numerator;
+  return compatible <= maximum ? compatible : needed;
+}
+
 export class MusicCommon {
   static readonly fifthCircle = [4, 1, 5, 2, 6, 3, 7];
   static readonly steps = "CDEFGAB";
@@ -211,20 +261,30 @@ export class MusicCommon {
   };
 
   static stepToPitch(st: string): number {
-    if (!(st in MusicCommon._stepToPitch)) throw new Error("");
+    if (!Object.prototype.hasOwnProperty.call(MusicCommon._stepToPitch, st)) {
+      throw new Error("SCORE_PITCH_STEP_INVALID");
+    }
     return MusicCommon._stepToPitch[st];
   }
 
-  static jpToStep(num: string, basePitch: number): string {
-    let res = "C".charCodeAt(0) + (num.charCodeAt(0) - "1".charCodeAt(0));
-    const mod = ((basePitch % 12) + 12) % 12;
-    const delta: Record<number, number> = {
-      0: 0, 2: 1, 3: 2, 4: 2, 5: 3, 7: 4, 8: 5, 9: 5, 10: 6, 11: 6,
-    };
-    if (!(mod in delta)) throw new Error("");
-    res += delta[mod];
-    if (res > "G".charCodeAt(0)) res -= 7;
-    return String.fromCharCode(res);
+  static jpToStep(num: string, basePitch: number, fifths: number): string {
+    if (!/^[1-7]$/.test(num)) throw new Error("SCORE_JIANPU_DEGREE_INVALID");
+    const key = MusicCommon.keyNameOfFifths(fifths);
+    const tonic = key.replace(/[b#]/g, "");
+    const expected = MusicCommon.getBasePitch(key);
+    if (!Number.isInteger(basePitch) || ((basePitch - expected) % 12 + 12) % 12 !== 0) {
+      throw new Error("SCORE_KEY_TONIC_MISMATCH");
+    }
+    // Pitch class alone cannot distinguish Gb/F#, Db/C# or Cb/B. Preserve
+    // the selected key's written tonic and advance by diatonic letters.
+    return MusicCommon.steps[(MusicCommon.steps.indexOf(tonic) + Number(num) - 1) % 7];
+  }
+
+  static keyNameOfFifths(fifths: number): string {
+    if (!Number.isInteger(fifths) || fifths < -7 || fifths > 7) {
+      throw new Error("SCORE_KEY_SIGNATURE_INVALID");
+    }
+    return MusicCommon.keys[fifths + 7];
   }
 
   static getAlter(st: string, fifths: number): number {
@@ -245,7 +305,7 @@ export class MusicCommon {
   }
 
   static getBasePitchOfKey(key: Key): number {
-    return MusicCommon.getBasePitch(MusicCommon.keys[key.fifths + 7]);
+    return MusicCommon.getBasePitch(MusicCommon.keyNameOfFifths(key.fifths));
   }
 
   static keyNameToFifth(n: string): number {
@@ -257,19 +317,12 @@ export class MusicCommon {
   }
 
   static getBasePitch(key: string): number {
-    let res = 0;
-    let step = key;
-    if (step.includes("b")) {
-      res = -1;
-      step = step.replace(/b/g, "");
-    }
-    if (step.includes("#")) {
-      res = 1;
-      step = step.replace(/#/g, "");
-    }
-    res += MusicCommon.stepToPitch(step[0]);
-    res += "AB".includes(step[0]) ? 48 : 60;
-    return res;
+    if (typeof key !== "string") throw new Error("SCORE_KEY_NAME_INVALID");
+    const match = /^(?:([b#])([A-G])|([A-G])([b#])?)$/.exec(key);
+    if (!match) throw new Error("SCORE_KEY_NAME_INVALID");
+    const step = match[2] ?? match[3], accidental = match[1] ?? match[4];
+    return MusicCommon.stepToPitch(step) + ("AB".includes(step) ? 48 : 60)
+      + (accidental === "b" ? -1 : accidental === "#" ? 1 : 0);
   }
 }
 
@@ -281,13 +334,7 @@ export class AccidentalStat {
     const def = MusicCommon.getAlter(step, this.fifths);
     const expect = step in this.alter ? this.alter[step] : def;
     if (expect === alt) return null;
-    let res: string | null = null;
-    if (step in this.alter) {
-      if (def === alt) res = "n";
-      else throw new Error("");
-    } else {
-      res = expect > alt ? "b" : "#";
-    }
+    const res = def === alt ? "n" : alt < def ? "b" : "#";
     if (def === alt) delete this.alter[step];
     else this.alter[step] = alt;
     return res;
@@ -451,19 +498,42 @@ export class Note {
   /** Derives jp number/octave/alter from MusicXML-derived step/octave/alter.
    *  Used by the MusicXML import path; the .jpwabc path sets these directly. */
   init(fifths: number, stat: AccidentalStat): void {
-    const str = "CDEFGAB";
+    const str = MusicCommon.steps;
     const idx = str.indexOf(this.step);
     const wr = idx + this.octave * 7;
     let p = this.octave * 7 + idx;
-    const b = (4 * fifths + 28) % 7;
+    const tonicStep = MusicCommon.keyNameOfFifths(fifths).replace(/[b#]/g, "");
+    const b = str.indexOf(tonicStep);
     p -= b;
     this.number = "0";
     if (!this.rest) {
-      this.number = String.fromCharCode("1".charCodeAt(0) + (p % 7));
+      this.number = String.fromCharCode("1".charCodeAt(0) + ((p % 7 + 7) % 7));
     }
-    this.jpAlter = stat.update(this.step, this.alter) ?? " ";
-    this.jpOctave = Math.floor((wr - b) / 7) - 4;
-    if (fifths === 3 || fifths === 5 || fifths === -2) this.jpOctave += 1;
+    const relative = this.alter - MusicCommon.getAlter(this.step, fifths);
+    const explicit = relative > 0 ? "#" : relative < 0 ? "b" : "n";
+    this.jpAlter = stat.update(this.step, this.alter) ?? (this.jpAlter === explicit ? explicit : " ");
+    // The existing numbered-score register uses A/Ab/B/Bb in octave 3,
+    // but Cb is still written C4. Derive this from the same tonic spelling
+    // as the importer instead of maintaining an incomplete key exception list.
+    const tonicOctave = (MusicCommon.getBasePitchOfKey({ fifths } as Key)
+      - MusicCommon.getAlter(tonicStep, fifths) - MusicCommon.stepToPitch(tonicStep)) / 12 - 1;
+    this.jpOctave = Math.floor((wr - b) / 7) - tonicOctave;
+  }
+}
+
+/** JPW writes grace notes first, then the chord from low to high. Preserve
+ * explicit accidentals when they already produce the intended pitch. */
+export function alignJpwWrittenAccidentals(chord: Chord, basePitch: number,
+  written: Record<string, number>, rewrite = true): void {
+  for (const note of [...chord.graceNotes, ...[...chord.notes].sort((a, b) => a.pitch - b.pitch)]) {
+    if (note.rest || note.softDeleted) continue;
+    const previous = written[note.number] ?? 0;
+    const actual = note.pitch - basePitch - note.jpOctave * 12 - MusicCommon.stepToPitch(note.number);
+    const spelled = note.jpAlter === "#" ? 1 : note.jpAlter === "b" ? -1 : note.jpAlter === "n" ? 0 : previous;
+    if (rewrite && spelled !== actual) {
+      note.jpAlter = actual === previous ? " " : actual > 0 ? "#" : actual < 0 ? "b" : "n";
+    }
+    written[note.number] = actual;
   }
 }
 
@@ -564,17 +634,29 @@ export class Measure {
     return res;
   }
 
-  init(opts?: { keepChords?: boolean; primaryVoice?: boolean }): void {
-    this.removeUnused(opts?.keepChords ?? false, opts?.primaryVoice ?? false);
+  init(opts?: { keepChords?: boolean; primaryVoice?: boolean; keepArpeggios?: boolean; keyMarks?: readonly KeyMark[] }): void {
+    this.removeUnused(opts?.keepChords ?? false, opts?.primaryVoice ?? false, opts?.keepArpeggios ?? false);
+    this.initPitches(opts?.keyMarks);
+  }
+
+  initPitches(keys: readonly KeyMark[] = []): void {
     const stat = new AccidentalStat(this.key.fifths);
-    for (const ent of this.entries) {
-      if (!(ent instanceof Chord)) continue;
+    let keyIndex = 0;
+    const chords = this.entries.filter((entry): entry is Chord => entry instanceof Chord);
+    if (keys.length) chords.sort((left, right) => left.position.compareTo(right.position));
+    for (const ent of chords) {
+      while (keyIndex < keys.length && keys[keyIndex].offset.compareTo(ent.position) <= 0) {
+        stat.reset(keys[keyIndex++].fifths);
+      }
       if (ent.rest) continue;
-      for (const nt of ent.notes) nt.init(this.key.fifths, stat);
+      // JPW chordVoice writes the low note first. Accidental state spans
+      // equal degrees across octaves, so initialize that same written order
+      // without changing the model's top-note-first layout/lyric convention.
+      for (const nt of [...ent.graceNotes, ...[...ent.notes].sort((a, b) => a.pitch - b.pitch)]) nt.init(stat.fifths, stat);
     }
   }
 
-  private removeUnused(keepChords: boolean, primaryVoice: boolean): void {
+  private removeUnused(keepChords: boolean, primaryVoice: boolean, keepArpeggios: boolean): void {
     const rem: Chord[] = [];
     const voices = this.entries
       .filter((e): e is Chord => e instanceof Chord)
@@ -587,7 +669,7 @@ export class Measure {
         rem.push(ch);
         continue;
       }
-      if (keepChords) continue;
+      if (keepChords || (keepArpeggios && ch.arpeggio)) continue;
       if (ch.notes.length <= 1) continue;
       let cur = -1;
       let maxPit = 0;
@@ -776,6 +858,17 @@ export class KeyMark {
     public offset = new Fraction(0),
     public fifths = 0,
   ) {}
+}
+
+export function keyMarksByMeasure(marks: readonly KeyMark[]): Map<number, KeyMark[]> {
+  const byMeasure = new Map<number, KeyMark[]>();
+  for (const mark of marks) {
+    const group = byMeasure.get(mark.measure);
+    if (group) group.push(mark);
+    else byMeasure.set(mark.measure, [mark]);
+  }
+  for (const group of byMeasure.values()) group.sort((a, b) => a.offset.compareTo(b.offset));
+  return byMeasure;
 }
 
 export type ChordOrnament =

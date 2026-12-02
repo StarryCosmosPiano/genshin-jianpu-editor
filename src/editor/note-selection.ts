@@ -48,7 +48,7 @@ function voiceNoteTokens(text: string): SourceVoiceTokens[] {
   const voices: SourceVoiceTokens[] = [];
   let currentVoice = -1;
   let offset = 0;
-  for (const token of TokenData.parse(text).tokens) {
+  for (const token of TokenData.tokensFor(text)) {
     const from = offset;
     const to = from + token.text.length;
     offset = to;
@@ -220,8 +220,9 @@ export function buildJpwSourceNotes(text: string, score: Score): JpwSourceNote[]
           chordIndex = previous.chordIndex;
         }
       } else {
-        chordIndex = chords.findIndex((candidate, index) =>
-          index >= chordCursor && samePitches(chordPitches(candidate), expected));
+        for (let index = chordCursor; index < chords.length; index++) {
+          if (samePitches(chordPitches(chords[index]), expected)) { chordIndex = index; break; }
+        }
         if (chordIndex < 0 && chordCursor < chords.length) chordIndex = chordCursor;
         if (chordIndex >= 0) {
           chord = chords[chordIndex];

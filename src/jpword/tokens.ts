@@ -39,6 +39,15 @@ function isJpwSectionHeader(line: string): boolean {
 
 export class TokenData {
   tokens: TokenInfo[] = [];
+  private static lastDocument?: { text: string; tokens: readonly TokenInfo[] };
+
+  /** Highlighting and score picking share the tokens of one exact source revision. */
+  static tokensFor(text: string): readonly TokenInfo[] {
+    if (this.lastDocument?.text === text) return this.lastDocument.tokens;
+    const tokens = this.parse(text).tokens;
+    this.lastDocument = { text, tokens };
+    return tokens;
+  }
 
   add(t: TokenInfo): void {
     this.tokens.push(t);

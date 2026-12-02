@@ -16,10 +16,10 @@ function run(showExplicitRests: boolean): void {
   const p0 = state(score, 0); const p1Tail = state(score, 1, 3 / 4);
   const created = createInputTriplet(score, { partIndex: 1, measureIndex: 0, offset: new Fraction(0) }, new Fraction(1, 4));
   const members = created.chords.filter((chord) => chord.notes.some((note) => note.tuplet));
-  assert(created.changed); assert.deepEqual(members.map((chord) => chord.position.toString()), ["0", "1/6", "1/3"]);
-  assert(members.every((chord) => chord.duration?.equals(new Fraction(1, 6)) && chord.beams === 2 && chord.dot === 0));
+  assert(created.changed); assert.deepEqual(members.map((chord) => chord.position.toString()), ["0", "1/4", "1/2"]);
+  assert(members.every((chord) => chord.duration?.equals(new Fraction(1, 4)) && chord.beams === 2 && chord.dot === 1));
   assert.equal(state(score, 0), p0); assert.equal(state(score, 1, 3 / 4), p1Tail);
-  assert(score.parts[1].measures[0].entries.some((entry) => entry instanceof Chord && entry.rest && entry.position.equals(new Fraction(1, 2)) && entry.duration?.equals(new Fraction(1, 4))));
+  assert.equal(members[0].notes[0].tuplet?.actualEnd?.toString(), "3/4");
   const save = (value: Score): string => embedSlashScoreOptionsFromScore(scoreToSlashScore(value, "keyboard", 16, ".", { durationNotation: options, braceMode: options.braceMode, bracketMode: "triplet", parenMode: "chord", preserveExplicitRestMeasures: [0] }, 2), value, options);
   let text = save(score);
   const annotation = analyzeSlashScore(text).annotations.find((item) => item.type === "triplet");
@@ -30,23 +30,23 @@ function run(showExplicitRests: boolean): void {
   let reloaded = parseSlashScore(text, defaultSlashScoreOptions("keyboard", analyzeSlashScore(text))).score;
   const assertTripletCell = (value: Score, pitch: number | null, rest: boolean): void => {
     const cell = value.parts[1]?.measures[0]?.entries.find((entry) => entry instanceof Chord
-      && entry.position.equals(new Fraction(1, 3))) as Chord | undefined;
-    assert(cell && cell.duration?.equals(new Fraction(1, 6))
-      && cell.beams === 2 && cell.dot === 0
+      && entry.position.equals(new Fraction(1, 2))) as Chord | undefined;
+    assert(cell && cell.duration?.equals(new Fraction(1, 4))
+      && cell.beams === 2 && cell.dot === 1
       && cell.rest === rest
       && cell.notes.length === 1
       && cell.notes[0]!.tuplet !== null
       && (rest ? cell.notes[0]!.rest : cell.notes[0]!.pitch === pitch));
   };
-  const assertParallelRest = (value: Score): void => {
-    assert(value.parts[1]!.measures[0]!.entries.some((entry) => entry instanceof Chord
-      && entry.rest && entry.position.equals(new Fraction(1, 2))
-      && entry.duration?.equals(new Fraction(1, 4))));
+  const assertGroupEnd = (value: Score): void => {
+    const group = (value.parts[1].measures[0].entries.find(entry => entry instanceof Chord && entry.notes.some(n=>n.tuplet)) as Chord).notes[0].tuplet;
+    assert.equal(group?.actualEnd?.toString(), "3/4");
+    assert.equal(group?.memberChords().length, 3);
   };
   assertTripletCell(reloaded, null, true);
   for (const pitch of [60, 62, 65]) {
     const edit = inputNoteAtCursor(reloaded,
-      { partIndex: 1, measureIndex: 0, offset: new Fraction(1, 3), division: 16, lane: "rest" },
+      { partIndex: 1, measureIndex: 0, offset: new Fraction(1, 2), division: 16, lane: "rest" },
       { pitch, number: "1" }, new Fraction(1, 4));
     assert(edit.changed && edit.note && edit.note.tuplet !== null);
     text = save(reloaded);
@@ -55,12 +55,12 @@ function run(showExplicitRests: boolean): void {
     assertTripletCell(reloaded, pitch, false);
     assert.equal(state(reloaded, 0), p0);
     assert.equal(state(reloaded, 1, 3 / 4), p1Tail);
-    assertParallelRest(reloaded);
+    assertGroupEnd(reloaded);
     const selected = reloaded.parts[1]!.measures[0]!.entries.find((entry) => entry instanceof Chord
-      && entry.position.equals(new Fraction(1, 3))) as Chord;
+      && entry.position.equals(new Fraction(1, 2))) as Chord;
     const deleted = inputRestAtCursor(reloaded,
-      { partIndex: 1, measureIndex: 0, offset: new Fraction(1, 3), division: 16, lane: "rest" },
-      new Fraction(1, 6), selected.notes.find((note) => !note.rest) ?? null);
+      { partIndex: 1, measureIndex: 0, offset: new Fraction(1, 2), division: 16, lane: "rest" },
+      new Fraction(1, 4), selected.notes.find((note) => !note.rest) ?? null);
     assert(deleted.changed && deleted.rest?.notes[0]?.tuplet !== null);
     text = save(reloaded);
     noErrors(text);
@@ -68,7 +68,7 @@ function run(showExplicitRests: boolean): void {
     assertTripletCell(reloaded, null, true);
     assert.equal(state(reloaded, 0), p0);
     assert.equal(state(reloaded, 1, 3 / 4), p1Tail);
-    assertParallelRest(reloaded);
+    assertGroupEnd(reloaded);
   }
 }
 run(true); run(false); console.log("dotted-triplet-check: ok");

@@ -9,7 +9,7 @@ import { fromJpw } from "./src/score/jpwimport";
 import { scoreToJpwabc } from "./src/score/jpscore";
 import {
   analyzeSlashScore, defaultSlashScoreOptions, embedSlashScoreOptionsFromScore,
-  parseSlashScore, scoreToSlashScore, SLASH_VOICE_SEPARATOR,
+  parseSlashScore, scoreToSlashScore, SLASH_VOICE_SEPARATOR, usesSlashSharedGrid,
   type SlashScoreOptions,
 } from "./src/slashscore";
 
@@ -134,25 +134,40 @@ for (const token of [`[(X{B${v}G${v}J}${v}W)..${v}A..${v}S..]`,
     `a rhythmic-container arpeggio failed save/reopen\n${output}`);
 }
 
-// A voice-owned long triplet is displayed in per-beat slices. Its consumed
-// source atom must carry local member groups through that restoration path.
+// The upper hand begins with two rolled pitches above a whole-bar lower triplet.
+// Exercise both the legacy per-beat text and today's shared-grid export.
 const longText = `键盘谱\n4/4拍：\n点=16分音符\n(N{${v}D${v}G}).${v}A.${v}N.(${v}D${v}G)./.${v}A.${v}N.${v}A./(${v}D${v}G).${v}A.${v}N.(${v}D${v}G)./.${v}A.${v}N../\n`;
 const longOptions = optionsFor(longText);
 let longScore = parseSlashScore(longText, longOptions).score;
 check(createInputTriplet(longScore, { partIndex: 1, measureIndex: 0, offset: new Fraction(0) },
   new Fraction(1, 4)).changed, "could not create the long voice-owned triplet fixture");
 const longGroups = arpeggioSignature(longScore), longWritten = writtenSignature(longScore);
+const longPlayback = playbackSignature(longScore);
+const oldSliced = readFileSync("fixtures/tuplet-text-round2/legacy-beat-sliced-arpeggio.txt", "utf8");
+check(oldSliced.includes('"beatSlices":true'), "the historical long arpeggio fixture is missing its beat slices");
+const oldParsed = parseSlashScore(oldSliced, defaultSlashScoreOptions("keyboard", analyzeSlashScore(oldSliced)));
+check(!oldParsed.summary.diagnostics.length && arpeggioSignature(oldParsed.score) === longGroups
+  && writtenSignature(oldParsed.score) === longWritten && playbackSignature(oldParsed.score) === longPlayback,
+  "the historical beatSlices arpeggio changed its members, written times or rolled playback");
 const slicedOptions = { ...longOptions, wholeMeasureGroups: false };
 for (let save = 0; save < 2; save++) {
   const text = scoreToSlashScore(longScore, "keyboard", 16, ".", {
     ...slicedOptions, durationNotation: slicedOptions,
   }, 2);
   const saved = embedSlashScoreOptionsFromScore(text, longScore, slicedOptions);
-  check(saved.includes('"beatSlices":true'), "long arpeggio fixture did not exercise beat-sliced restoration");
+  const plain = parseSlashScore(text, defaultSlashScoreOptions("keyboard", analyzeSlashScore(text)));
+  check(usesSlashSharedGrid(text) && !plain.summary.diagnostics.length && arpeggioSignature(plain.score) === longGroups,
+    `long triplet save ${save} lost its readable arpeggio or miscounted a beat\n${text}`);
   const parsed = parseSlashScore(saved, defaultSlashScoreOptions("keyboard", analyzeSlashScore(saved)));
   check(parsed.summary.diagnostics.every(item => item.severity !== "error"), "long arpeggio introduced timing diagnostics");
   longScore = parsed.score;
-  check(arpeggioSignature(longScore) === longGroups && writtenSignature(longScore) === longWritten,
+  const cells = longScore.parts[1].measures[0].entries.filter((chord): chord is Chord =>
+    chord instanceof Chord && !!chord.notes[0]?.tuplet);
+  check(cells.length === 3 && cells.every((chord, i) => chord.position.equals(new Fraction(4 * i, 3))
+    && chord.duration.equals(new Fraction(4, 3)) && chord.notes[0].tuplet === cells[0].notes[0].tuplet),
+    `long triplet save ${save} did not restore the three 4/3-beat members`);
+  check(arpeggioSignature(longScore) === longGroups && writtenSignature(longScore) === longWritten
+    && playbackSignature(longScore) === longPlayback,
     `long triplet save ${save} lost the local arpeggio or altered note timing\n${saved}\n${longGroups} -> ${arpeggioSignature(longScore)}\n${longWritten} -> ${writtenSignature(longScore)}`);
 }
 

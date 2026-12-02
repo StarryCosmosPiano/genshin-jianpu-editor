@@ -9,9 +9,9 @@ import {
   Chord,
   CrossPartArpeggio,
   Credit,
-  AccidentalStat,
   JumpSpec,
   KeyMark,
+  keyMarksByMeasure,
   Lyric,
   Measure,
   Note,
@@ -24,6 +24,7 @@ import {
   StartStopDiscontinue,
   TempoMark,
   TimePosition,
+  Tuplet,
   type TempoBeatUnit,
 } from "./score";
 import { chordArpeggioPitchGroups, setChordArpeggioPitchGroups } from "./arpeggio";
@@ -58,9 +59,10 @@ function has(parent: Element, tag: string): boolean {
 
 // ---------------- per-measure parse state ----------------
 interface MState {
-  pos: Fraction; // raw (un-divided) running position within measure
+  pos: Fraction; // last attack, in quarter notes
   noteEnd: Fraction;
   currentChord: Chord | null;
+  pendingGrace: Map<string, Element[]>;
   sourcePart: Element;
   arpeggios: ImportedArpeggio[];
 }
@@ -85,8 +87,30 @@ interface ImportedKeyEvent {
   fifths: number;
 }
 
-function noteDuration(noteEl: Element): Fraction {
-  return new Fraction(intOf(noteEl, "duration") ?? 0);
+/** MusicXML divisions, durations and offsets are decimal values. Parse the
+ * decimal digits directly so a finite fraction is never truncated or rounded. */
+function divisionsValue(parent: Element, tag: string): Fraction | null {
+  const raw = normText(txt(parent, tag));
+  if (raw === null) return null;
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(raw);
+  if (!match || !(match[2] || match[3])) throw new Error(`MusicXML ${tag} 数值无效`);
+  const decimals = (match[3] ?? "").replace(/0+$/, "");
+  const numerator = Number(match[1] + (match[2] || "0") + decimals);
+  const denominator = 10 ** decimals.length;
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator)) {
+    throw new Error(`MusicXML ${tag} 超出可表示的精度`);
+  }
+  return new Fraction(numerator, denominator);
+}
+
+function quarterDuration(element: Element, divisions: Fraction): Fraction {
+  const value = divisionsValue(element, "duration");
+  if (!value || value.numerator <= 0) throw new Error("MusicXML duration 必须是正数");
+  const duration = value.div(divisions);
+  if (!Number.isSafeInteger(duration.numerator) || !Number.isSafeInteger(duration.denominator)) {
+    throw new Error("MusicXML duration 超出可表示的精度");
+  }
+  return duration;
 }
 
 function parseTimeSig(timeEl: Element): [number, number] {
@@ -94,6 +118,9 @@ function parseTimeSig(timeEl: Element): [number, number] {
   for (const c of Array.from(timeEl.children)) {
     if (c.tagName === "beats") beats = parseInt(c.textContent ?? "4", 10);
     else if (c.tagName === "beat-type") beatType = parseInt(c.textContent ?? "4", 10);
+  }
+  if (!Number.isSafeInteger(beats) || beats <= 0 || !Number.isSafeInteger(beatType) || beatType <= 0) {
+    throw new Error("MusicXML 拍号数值无效");
   }
   return [beats, beatType];
 }
@@ -138,13 +165,17 @@ function parseLrc(nt: Note, noteEl: Element): void {
 
 function parseNotations(nt: Note, noteEl: Element): void {
   const nts = elem(noteEl, "notations");
+  // A sound tie can be present without a printed tied mark, and older
+  // notation files use only the printed form. The flags are idempotent.
+  // Pass-specific ties cannot be represented by the model's unconditional
+  // link. Keep the existing engraved fallback for those files.
+  const soundTies = elems(noteEl, "tie").filter(tie => !normText(tie.getAttribute("time-only")));
+  const ties = [...soundTies, ...(nts ? elems(nts, "tied") : [])];
+  nt.tieStart = ties.some(tie => tie.getAttribute("type") === "start");
+  nt.tieEnd = ties.some(tie => tie.getAttribute("type") === "stop");
   if (!nts) return;
   for (const it of Array.from(nts.children)) {
-    if (it.tagName === "tied") {
-      const ty = it.getAttribute("type");
-      if (ty === "start") nt.tieStart = true;
-      else if (ty === "stop") nt.tieEnd = true;
-    } else if (it.tagName === "tuplet") {
+    if (it.tagName === "tuplet") {
       if (it.getAttribute("type") === "start") nt.tupletBegin = true;
       else nt.tupletEnd = true;
     } else if (it.tagName === "fermata") {
@@ -179,13 +210,16 @@ function parseDuration(ch: Chord, noteEl: Element): void {
     case "quarter": ch.beats = 1; ch.beams = 0; break;
     case "eighth": ch.beats = 1; ch.beams = 1; break;
     case "16th": ch.beats = 1; ch.beams = 2; break;
-    case "32nd": ch.beats = 1; ch.beams = 4; break;
+    case "32nd": ch.beats = 1; ch.beams = 3; break;
+    case "64th": ch.beats = 1; ch.beams = 4; break;
+    case "128th": ch.beats = 1; ch.beams = 5; break;
+    case "256th": ch.beats = 1; ch.beams = 6; break;
+    case "512th": ch.beats = 1; ch.beams = 7; break;
     case null:
       if (has(noteEl, "rest")) { ch.beats = 4; ch.beams = 0; return; }
       break;
     default: throw new Error("bad note type " + type);
   }
-  if (ch.dot === 1 && ch.beats > 1) { ch.beats = (ch.beats * 3) / 2; }
 }
 
 // ---------------- Measure ----------------
@@ -193,20 +227,31 @@ function onNote(
   m: Measure,
   noteEl: Element,
   tmp: ParserTemp,
-  div: number,
+  div: Fraction,
   st: MState,
   staffFilter: number | null,
 ): void {
-  if (has(noteEl, "grace")) return;
   const isChord = has(noteEl, "chord");
   const noteStaff = intOf(noteEl, "staff") ?? 1;
+  const voice = intOf(noteEl, "voice") ?? 1;
+  const lane = `${noteStaff}/${voice}`;
+  if (has(noteEl, "grace")) {
+    if (staffFilter === null || noteStaff === staffFilter) {
+      const before = st.pendingGrace.get(lane) ?? [];
+      before.push(noteEl);
+      st.pendingGrace.set(lane, before);
+    }
+    return;
+  }
   // Only the first (non-<chord>) note advances the source cursor. A chord
   // member on another staff keeps that onset even if its first note was
   // filtered out of this destination Part.
+  let duration: Fraction | null = null;
   if (!isChord) {
     st.pos = st.noteEnd;
     if (!has(noteEl, "duration")) throw new Error("note without duration");
-    st.noteEnd = st.pos.plus(noteDuration(noteEl));
+    duration = quarterDuration(noteEl, div);
+    st.noteEnd = st.pos.plus(duration);
     st.currentChord = null;
   }
   // A piano part is parsed twice (staff 1 -> RH, staff 2 -> LH).  Even when a
@@ -221,6 +266,12 @@ function onNote(
     m.add(st.currentChord);
   }
   const last = st.currentChord!;
+  for (const source of st.pendingGrace.get(lane) ?? []) {
+    const grace = new Note(last);
+    loadNote(grace, source);
+    if (!grace.rest) last.graceNotes.push(grace);
+  }
+  st.pendingGrace.delete(lane);
   const nt = new Note(last);
   loadNote(nt, noteEl);
   if (!nt.rest) {
@@ -245,13 +296,20 @@ function onNote(
     tmp.slurStart = last;
   }
   if (nt.tieStart || nt.tieEnd) tmp.tieNotes.push(nt);
-  if (nt.tupletBegin || nt.tupletEnd) tmp.tupletNotes.push(nt);
+  if (nt.tupletBegin || nt.tupletEnd) {
+    tmp.tupletNotes.push(nt);
+    const modification = elem(noteEl, "time-modification");
+    if (modification) {
+      const actual = intOf(modification, "actual-notes"), normal = intOf(modification, "normal-notes");
+      if (actual !== null && normal !== null && actual > 0 && normal > 0) tmp.tupletRatios.set(last, { actual, normal });
+    }
+  }
   last.add(nt);
   if (newChord) {
     if (!has(noteEl, "duration")) throw new Error("note without duration");
     parseDuration(last, noteEl);
-    last.position = st.pos.divInt(div);
-    last.duration = noteDuration(noteEl).divInt(div);
+    last.position = st.pos;
+    last.duration = duration ?? quarterDuration(noteEl, div);
     last.voice = intOf(noteEl, "voice") ?? 1;
     last.rest = nt.rest;
   }
@@ -387,11 +445,11 @@ function parseDirection(
   pd: PlayData,
   mid: number,
   st: MState,
-  div: number,
+  div: Fraction,
   tempos: ImportedTempoEvent[] | null,
 ): void {
-  const rawOffset = intOf(direction, "offset") ?? 0;
-  const offset = st.noteEnd.plus(new Fraction(rawOffset)).divInt(div);
+  const rawOffset = divisionsValue(direction, "offset") ?? new Fraction(0);
+  const offset = st.noteEnd.plus(rawOffset.div(div));
   const sound = elem(direction, "sound");
   if (sound) parseSound(sound, pd, mid, offset);
   const metronome = metronomeTempo(direction);
@@ -410,14 +468,14 @@ function loadMeasure(
   m: Measure,
   measureEl: Element,
   prev: Measure | null,
-  div: number,
+  div: Fraction,
   tmp: ParserTemp,
   staffFilter: number | null,
   tempos: ImportedTempoEvent[] | null,
   keys: ImportedKeyEvent[] | null,
   inheritedFifths: number,
   arpeggioState: Pick<MState, "sourcePart" | "arpeggios">,
-): void {
+): Fraction {
   if (/^(?:yes|true|1)$/i.test(measureEl.getAttribute("implicit") ?? "")) {
     m.pickup = true;
     m.displayNumber = null;
@@ -427,7 +485,8 @@ function loadMeasure(
     m.time.beats = prev.time.beats;
     m.time.beatType = prev.time.beatType;
   }
-  const st: MState = { pos: new Fraction(0), noteEnd: new Fraction(0), currentChord: null, ...arpeggioState };
+  const st: MState = { pos: new Fraction(0), noteEnd: new Fraction(0), currentChord: null, pendingGrace: new Map(), ...arpeggioState };
+  let furthest = st.noteEnd;
   for (const item of Array.from(measureEl.children)) {
     switch (item.tagName) {
       case "note": onNote(m, item, tmp, div, st, staffFilter); break;
@@ -436,13 +495,21 @@ function loadMeasure(
       // one duration too early and can put an entire lower staff at a negative
       // offset; JPW happened to hide that because its serializer is sequential,
       // while keyboard/number TXT correctly discarded those negative attacks.
-      case "backup": st.pos = st.noteEnd.minus(new Fraction(intOf(item, "duration") ?? 0)); st.noteEnd = st.pos; break;
-      case "forward": st.pos = st.noteEnd.plus(new Fraction(intOf(item, "duration") ?? 0)); st.noteEnd = st.pos; break;
-      case "attributes": parseAttribute(m, item, st.noteEnd.divInt(div), keys); break;
+      case "backup": st.pos = st.noteEnd.minus(quarterDuration(item, div)); st.noteEnd = st.pos; break;
+      case "forward": st.pos = st.noteEnd.plus(quarterDuration(item, div)); st.noteEnd = st.pos; break;
+      case "attributes": {
+        const nextDiv = divisionsValue(item, "divisions");
+        if (nextDiv) {
+          if (nextDiv.numerator <= 0) throw new Error("MusicXML divisions 必须是正数");
+          div = nextDiv;
+        }
+        parseAttribute(m, item, st.noteEnd, keys);
+        break;
+      }
       case "print": parsePrint(m, item); break;
       case "barline": st.pos = st.noteEnd; parseBarline(m, item, st); break;
       case "sound": {
-        const offset = st.noteEnd.divInt(div);
+        const offset = st.noteEnd;
         parseSound(item, tmp.playData, m.index, offset);
         const bpm = numericAttribute(item, "tempo");
         if (bpm !== null) rememberTempo(tempos, {
@@ -455,7 +522,12 @@ function loadMeasure(
       }
       case "direction": parseDirection(item, tmp.playData, m.index, st, div, tempos); break;
     }
+    if (st.noteEnd.compareTo(furthest) > 0) furthest = st.noteEnd;
   }
+  // A final forward, or a longer voice on the other piano staff, still
+  // advances the source measure even when this voice has already released.
+  if (furthest.numerator > 0) m.timingMinimumDuration = furthest;
+  return div;
 }
 
 // ---------------- Part ----------------
@@ -469,31 +541,84 @@ function loadPart(
   arpeggios: ImportedArpeggio[] = [],
 ): void {
   const measureEls = elems(partEl, "measure");
-  let div = 1;
+  let div = new Fraction(1);
   let pos = new Fraction(0);
   const tmp = new ParserTemp(pd);
   let cur: Measure | null = null;
   let inheritedFifths = 0;
   measureEls.forEach((mel, mid) => {
-    const attr = elem(mel, "attributes");
-    const nextDiv = attr ? intOf(attr, "divisions") : null;
-    if (nextDiv !== null && nextDiv > 0) div = nextDiv;
     const mea = new Measure(mid);
     mea.position = pos;
-    loadMeasure(mea, mel, cur, div, tmp, staffFilter, tempos, keys, inheritedFifths,
+    // Both piano staves must inherit their last local key, even though only
+    // the first staff contributes to the score-global list of marks.
+    const measureKeys: ImportedKeyEvent[] = [];
+    div = loadMeasure(mea, mel, cur, div, tmp, staffFilter, tempos, measureKeys, inheritedFifths,
       { sourcePart: partEl, arpeggios });
     part.measures.push(mea);
-    tmp.pairTuplet();
     pos = pos.plus(mea.duration);
-    const measureKeys = keys
-      ?.filter((event) => event.measure === mid)
-      .sort((left, right) => left.offset.compareTo(right.offset));
-    inheritedFifths = measureKeys && measureKeys.length > 0
+    measureKeys.sort((left, right) => left.offset.compareTo(right.offset));
+    for (const event of measureKeys) keys?.push(event);
+    inheritedFifths = measureKeys.length > 0
       ? measureKeys[measureKeys.length - 1].fifths
       : mea.key.fifths;
     cur = mea;
   });
+  tmp.pairTuplet(part);
   tmp.pairTie();
+}
+
+/** JPW voices are sequential. Spell the silent intervals that remain after
+ * selecting this voice, so opening an XML file in the editor preserves the
+ * clocks used by the XML, lyrics, local keys, and playback. */
+function fillVoiceSilence(part: Part, measure: Measure): void {
+  const end = measure.timingMinimumDuration;
+  if (!end) return;
+  const chords = measure.entries.filter((entry): entry is Chord => entry instanceof Chord)
+    .sort((a, b) => a.position.compareTo(b.position));
+  const meter = new Fraction(measure.time.beats * 4, measure.time.beatType);
+  let cursor = new Fraction(0);
+  let activeGroup: Tuplet | null = chords[0]?.notes.find(note => note.tuplet && !note.tupletBegin)?.tuplet ?? null;
+  const rests: Chord[] = [];
+  const fillTo = (position: Fraction): void => {
+    if (position.compareTo(cursor) <= 0) return;
+    const rest = new Chord(measure);
+    const note = new Note(rest);
+    note.rest = rest.rest = true;
+    rest.add(note);
+    rest.voice = chords[0]?.voice ?? 1;
+    rest.position = cursor;
+    rest.duration = position.minus(cursor);
+    let written = activeGroup?.writtenMemberDuration(rest.duration) ?? rest.duration;
+    // For an isolated tuplet rest, its odd denominator determines the
+    // smallest ratio that gives this silence a binary written length.
+    let odd = written.denominator;
+    while (odd > 1 && odd % 2 === 0) odd /= 2;
+    if (!activeGroup && odd > 1) {
+      note.tuplet = new Tuplet(note, note, odd, undefined, part);
+      note.tupletBegin = note.tupletEnd = true;
+      written = note.tuplet.writtenMemberDuration(rest.duration);
+    } else {
+      note.tuplet = activeGroup;
+    }
+    const power = Math.floor(Math.log2(written.toFloat()));
+    rest.beats = 2 ** Math.max(0, power);
+    rest.beams = Math.max(0, -power);
+    rest.dot = written.equals(new Fraction(rest.beats * 3, 2 ** (rest.beams + 1))) ? 1 : 0;
+    rests.push(rest);
+  };
+  for (const chord of chords) {
+    fillTo(chord.position);
+    const release = chord.position.plus(chord.duration!);
+    if (release.compareTo(cursor) > 0) cursor = release;
+    activeGroup = chord.notes.find(note => note.tuplet && !note.tupletEnd)?.tuplet ?? null;
+  }
+  if (chords.length || !end.equals(meter)) fillTo(end);
+  if (rests.length) {
+    for (const rest of rests) measure.add(rest);
+    measure.entries.sort((a, b) => a.position.compareTo(b.position));
+  }
+  // The written rests and metered empty bars now supply the source duration.
+  measure.timingMinimumDuration = null;
 }
 
 function applyImportedArpeggios(score: Score, root: Element, imported: ImportedArpeggio[]): void {
@@ -894,63 +1019,19 @@ export function loadMusicXml(xmlText: string): Score {
     .filter((event) => event.measure > 0 || !event.offset.equals(0))
     .sort((left, right) => left.measure - right.measure || left.offset.compareTo(right.offset))
     .map((event) => new KeyMark(event.measure, event.offset, event.fifths));
+  const measureKeys = keyMarksByMeasure(score.keyMarks);
+  const keepChords = score.piano || score.ensemble;
   for (const part of score.parts) {
     for (const m of part.measures) {
-      // The ordinary single-part importer still extracts its melody. Keep
-      // complete chords only where an arpeggiate marker needs exact members;
-      // discarded secondary-voice chords must remain discarded.
-      const retainedArpeggios = !score.piano && !score.ensemble ? m.entries.flatMap(entry =>
-        entry instanceof Chord && entry.arpeggio
-          ? [{ chord: entry, notes: [...entry.notes], lyrics: entry.notes.flatMap(note => note.lyrics) }]
-          : []) : [];
-      m.init(score.piano || score.ensemble
-        ? { keepChords: true, primaryVoice: true }
-        : undefined);
-      if (retainedArpeggios.length > 0) {
-        for (const { chord, notes, lyrics } of retainedArpeggios) {
-          if (!m.entries.includes(chord)) continue;
-          chord.notes = notes.sort((left, right) => right.pitch - left.pitch);
+      m.init({ keepChords, primaryVoice: keepChords, keepArpeggios: true, keyMarks: measureKeys.get(m.index) });
+      fillVoiceSilence(part, m);
+      for (const chord of m.entries) {
+        if (!(chord instanceof Chord) || (!keepChords && !chord.arpeggio)) continue;
+        const lyrics = chord.notes.flatMap(note => note.lyrics);
+        chord.notes.sort((a, b) => b.pitch - a.pitch);
+        if (lyrics.length && chord.notes.length) {
           for (const note of chord.notes) note.lyrics = [];
-          if (chord.notes.length > 0) chord.notes[0].lyrics = lyrics;
-        }
-        const accidental = new AccidentalStat(m.key.fifths);
-        for (const entry of m.entries) {
-          if (!(entry instanceof Chord) || entry.rest) continue;
-          for (const note of entry.notes) note.init(m.key.fifths, accidental);
-        }
-      }
-      if (score.piano || score.ensemble) {
-        for (const ent of m.entries) {
-          if (!(ent instanceof Chord)) continue;
-          const lyrics = ent.notes.flatMap((n) => n.lyrics);
-          ent.notes.sort((a, b) => b.pitch - a.pitch);
-          if (lyrics.length > 0 && ent.notes.length > 0) {
-            for (const n of ent.notes) n.lyrics = [];
-            ent.notes[0].lyrics = lyrics;
-          }
-        }
-      }
-      const localKeys = score.keyMarks
-        .filter((mark) => mark.measure === m.index)
-        .sort((left, right) => left.offset.compareTo(right.offset));
-      if (localKeys.length > 0) {
-        let fifths = m.key.fifths;
-        let keyCursor = 0;
-        let accidental = new AccidentalStat(fifths);
-        const chords = m.entries
-          .filter((entry): entry is Chord => entry instanceof Chord)
-          .sort((left, right) => left.position.compareTo(right.position));
-        for (const chord of chords) {
-          while (keyCursor < localKeys.length
-            && localKeys[keyCursor].offset.compareTo(chord.position) <= 0) {
-            fifths = localKeys[keyCursor].fifths;
-            accidental = new AccidentalStat(fifths);
-            keyCursor++;
-          }
-          if (chord.rest) continue;
-          for (const note of [...chord.graceNotes, ...chord.notes]) {
-            if (!note.rest) note.init(fifths, accidental);
-          }
+          chord.notes[0].lyrics = lyrics;
         }
       }
     }

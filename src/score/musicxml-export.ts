@@ -2,11 +2,14 @@ import { Fraction } from "../common/fraction";
 import {
   BarStyle,
   Chord,
+  KeyMark,
+  keyMarksByMeasure,
   Measure,
   MusicCommon,
   Note,
   Part,
   Score,
+  scoreTickDivision,
   tempoBpmForUnit,
   type TempoBeatUnit,
 } from "./score";
@@ -34,8 +37,8 @@ function xml(value: unknown): string {
     .replace(/'/g, "&apos;");
 }
 
-function ticks(value: Fraction): number {
-  return Math.max(0, Math.round(value.toFloat() * DIVISIONS));
+function ticks(value: Fraction, divisions: number): number {
+  return Math.max(0, Math.round(value.toFloat() * divisions));
 }
 
 function safeBpm(value: number): number {
@@ -55,7 +58,7 @@ function beatUnitXml(unit: TempoBeatUnit): string {
 interface WrittenRhythm {
   type: string;
   dots: number;
-  triplet: boolean;
+  tuplet: { actual: number; normal: number } | null;
 }
 
 const WRITTEN_TYPES: Array<{ type: string; quarters: number }> = [
@@ -68,10 +71,12 @@ const WRITTEN_TYPES: Array<{ type: string; quarters: number }> = [
   { type: "32nd", quarters: 1 / 8 },
   { type: "64th", quarters: 1 / 16 },
   { type: "128th", quarters: 1 / 32 },
+  { type: "256th", quarters: 1 / 64 },
+  { type: "512th", quarters: 1 / 128 },
 ];
 
 function closestWrittenRhythm(quarters: number): {
-  rhythm: Omit<WrittenRhythm, "triplet">;
+  rhythm: Omit<WrittenRhythm, "tuplet">;
   error: number;
 } {
   let best = {
@@ -94,12 +99,15 @@ function writtenRhythm(chord: Chord): WrittenRhythm {
   const duration = chord.duration?.toFloat() ?? 1;
   const normal = closestWrittenRhythm(duration);
   const triplet = closestWrittenRhythm(duration * 1.5);
-  const explicitlyTuplet = chord.notes.some((note) =>
-    note.tuplet !== null || note.tupletBegin || note.tupletEnd);
-  if (explicitlyTuplet || triplet.error + 1e-8 < normal.error) {
-    return { ...triplet.rhythm, triplet: true };
+  const group = chord.notes.find(note => note.tuplet)?.tuplet;
+  if (group) {
+    const written = closestWrittenRhythm(duration * group.ratioNumerator / group.ratioDenominator);
+    return { ...written.rhythm, tuplet: { actual: group.ratioNumerator, normal: group.ratioDenominator } };
   }
-  return { ...normal.rhythm, triplet: false };
+  if (chord.notes.some(note => note.tupletBegin || note.tupletEnd) || triplet.error + 1e-8 < normal.error) {
+    return { ...triplet.rhythm, tuplet: { actual: 3, normal: 2 } };
+  }
+  return { ...normal.rhythm, tuplet: null };
 }
 
 interface SpelledPitch {
@@ -278,7 +286,6 @@ function notationXml(
   chord: Chord,
   note: Note,
   noteIndex: number,
-  rhythm: WrittenRhythm,
   arpeggios: Map<Note, ArpeggiateXml[]>,
 ): string {
   const values: string[] = [];
@@ -286,8 +293,8 @@ function notationXml(
   if (note.tieStart) values.push('<tied type="start"/>');
   if (noteIndex === 0 && chord.slurEnd) values.push('<slur type="stop" number="1"/>');
   if (noteIndex === 0 && chord.slurStart) values.push('<slur type="start" number="1"/>');
-  if (note.tupletEnd) values.push('<tuplet type="stop" number="1"/>');
-  if (note.tupletBegin) values.push('<tuplet type="start" number="1"/>');
+  if (noteIndex === 0 && chord.notes.some(n => n.tupletBegin)) values.push('<tuplet type="start" number="1"/>');
+  if (noteIndex === 0 && chord.notes.some(n => n.tupletEnd)) values.push('<tuplet type="stop" number="1"/>');
   if (noteIndex === 0 && chord.fermata) values.push("<fermata/>");
   for (const arpeggio of arpeggios.get(note) ?? []) {
     values.push(`<arpeggiate number="${arpeggio.number}"`
@@ -300,11 +307,6 @@ function notationXml(
     ).join("");
     if (ornaments) values.push(`<ornaments>${ornaments}</ornaments>`);
   }
-  if (rhythm.triplet && values.length === 0 && (note.tupletBegin || note.tupletEnd)) {
-    values.push(note.tupletBegin
-      ? '<tuplet type="start" number="1"/>'
-      : '<tuplet type="stop" number="1"/>');
-  }
   return values.length > 0 ? `<notations>${values.join("")}</notations>` : "";
 }
 
@@ -315,6 +317,7 @@ function noteXml(
   voice: number,
   fifths: number,
   arpeggios: Map<Note, ArpeggiateXml[]>,
+  divisions: number,
 ): string {
   const rhythm = writtenRhythm(chord);
   const rest = note === null || chord.rest || note.rest;
@@ -324,13 +327,13 @@ function noteXml(
       + `${spelled.alter === 0 ? "" : `<alter>${spelled.alter}</alter>`}`
       + `<octave>${spelled.octave}</octave></pitch>`;
   })();
-  const duration = ticks(chord.duration ?? new Fraction(1));
+  const duration = ticks(chord.duration ?? new Fraction(1), divisions);
   const ties = rest || !note
     ? ""
     : `${note.tieEnd ? '<tie type="stop"/>' : ""}${note.tieStart ? '<tie type="start"/>' : ""}`;
   const dots = "<dot/>".repeat(rhythm.dots);
-  const timeModification = rhythm.triplet
-    ? "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes>"
+  const timeModification = rhythm.tuplet
+    ? `<time-modification><actual-notes>${rhythm.tuplet.actual}</actual-notes><normal-notes>${rhythm.tuplet.normal}</normal-notes>`
       + `<normal-type>${rhythm.type}</normal-type></time-modification>`
     : "";
   const accidental = !rest && note
@@ -345,7 +348,7 @@ function noteXml(
     + ties
     + `<voice>${voice}</voice>`
     + `<type>${rhythm.type}</type>${dots}${accidental}${timeModification}`
-    + `${rest || !note ? "" : notationXml(chord, note, noteIndex, rhythm, arpeggios)}`
+    + `${!note ? "" : notationXml(chord, note, noteIndex, arpeggios)}`
     + `${rest || !note ? "" : lyricXml(note)}`
     + "</note>";
 }
@@ -359,7 +362,7 @@ function graceNoteXml(note: Note, voice: number, fifths: number): string {
     + `<voice>${voice}</voice><type>16th</type></note>`;
 }
 
-function chordXml(chord: Chord, voice: number, fifths: number, arpeggios: Map<Note, ArpeggiateXml[]>): string {
+function chordXml(chord: Chord, voice: number, fifths: number, arpeggios: Map<Note, ArpeggiateXml[]>, divisions: number): string {
   const notes = chord.notes.filter((note) => !note.softDeleted);
   const sounding = notes.filter((note) => !note.rest);
   const grace = chord.graceNotes
@@ -367,10 +370,10 @@ function chordXml(chord: Chord, voice: number, fifths: number, arpeggios: Map<No
     .map((note) => graceNoteXml(note, voice, fifths))
     .join("");
   if (chord.rest || sounding.length === 0) {
-    return grace + noteXml(chord, notes[0] ?? null, 0, voice, fifths, arpeggios);
+    return grace + noteXml(chord, notes[0] ?? null, 0, voice, fifths, arpeggios, divisions);
   }
   return grace + sounding
-    .map((note, index) => noteXml(chord, note, index, voice, fifths, arpeggios))
+    .map((note, index) => noteXml(chord, note, index, voice, fifths, arpeggios, divisions))
     .join("");
 }
 
@@ -391,12 +394,14 @@ function attributesXml(
   measure: Measure,
   first: boolean,
   clef: { sign: "G" | "F"; line: 2 | 4 },
+  divisions: number,
+  openingKey: KeyMark | undefined,
 ): string {
-  if (!first && !measure.keyChange && !measure.timeChange) return "";
+  if (!first && !measure.keyChange && !measure.timeChange && !openingKey) return "";
   return "<attributes>"
-    + `${first ? `<divisions>${DIVISIONS}</divisions>` : ""}`
-    + `${first || measure.keyChange
-      ? `<key><fifths>${measure.key.fifths}</fifths></key>` : ""}`
+    + `${first ? `<divisions>${divisions}</divisions>` : ""}`
+    + `${first || measure.keyChange || openingKey
+      ? `<key><fifths>${openingKey?.fifths ?? measure.key.fifths}</fifths></key>` : ""}`
     + `${first || measure.timeChange
       ? `<time><beats>${measure.time.beats}</beats>`
         + `<beat-type>${measure.time.beatType}</beat-type></time>` : ""}`
@@ -408,45 +413,46 @@ function metronomeDirection(
   bpm: number,
   beatUnit: TempoBeatUnit,
   offset: Fraction | null,
+  divisions: number,
 ): string {
   const displayed = safeBpm(tempoBpmForUnit(bpm, beatUnit));
   return '<direction placement="above"><direction-type><metronome>'
     + `${beatUnitXml(beatUnit)}<per-minute>${displayed}</per-minute>`
     + "</metronome></direction-type>"
-    + `${offset && ticks(offset) > 0 ? `<offset>${ticks(offset)}</offset>` : ""}`
+    + `${offset && ticks(offset, divisions) > 0 ? `<offset>${ticks(offset, divisions)}</offset>` : ""}`
     + `<sound tempo="${safeBpm(bpm)}"/></direction>`;
 }
 
-function tempoDirections(score: Score, measureIndex: number): string {
+function tempoDirections(score: Score, measureIndex: number, divisions: number): string {
   const marks = score.tempoMarks
     .filter((mark) => !mark.softDeleted && mark.measure === measureIndex)
     .sort((left, right) => left.offset.compareTo(right.offset));
   const hasOpeningTempo = marks.some((mark) =>
     mark.kind === "tempo" && mark.offset.equals(0) && mark.bpm !== null);
   let result = measureIndex === 0 && !hasOpeningTempo
-    ? metronomeDirection(score.tempoBpm, score.tempoBeatUnit, null)
+    ? metronomeDirection(score.tempoBpm, score.tempoBeatUnit, null, divisions)
     : "";
   for (const mark of marks) {
     if (mark.kind === "tempo" && mark.bpm !== null) {
-      result += metronomeDirection(mark.bpm, mark.beatUnit, mark.offset);
+      result += metronomeDirection(mark.bpm, mark.beatUnit, mark.offset, divisions);
       continue;
     }
     const word = mark.kind === "accel" ? "accel." : "rit.";
     result += '<direction placement="above"><direction-type>'
       + `<words font-style="italic">${word}</words></direction-type>`
-      + `${ticks(mark.offset) > 0 ? `<offset>${ticks(mark.offset)}</offset>` : ""}`
+      + `${ticks(mark.offset, divisions) > 0 ? `<offset>${ticks(mark.offset, divisions)}</offset>` : ""}`
       + "</direction>";
   }
   return result;
 }
 
-function textDirections(score: Score, partIndex: number, measureIndex: number): string {
+function textDirections(score: Score, partIndex: number, measureIndex: number, divisions: number): string {
   return score.textMarks
     .filter((mark) => mark.partIndex === partIndex && mark.measure === measureIndex && mark.text.trim().length > 0)
     .sort((left, right) => left.offset.compareTo(right.offset))
     .map((mark) => `<direction placement="${mark.placement === "below" ? "below" : "above"}`
       + "><direction-type><words>" + xml(mark.text) + "</words></direction-type>"
-      + `${ticks(mark.offset) > 0 ? `<offset>${ticks(mark.offset)}</offset>` : ""}</direction>`)
+      + `${ticks(mark.offset, divisions) > 0 ? `<offset>${ticks(mark.offset, divisions)}</offset>` : ""}</direction>`)
     .join("");
 }
 
@@ -476,26 +482,21 @@ function barlineXml(measure: Measure, location: "left" | "right"): string {
 }
 
 function measureContents(
-  score: Score, part: Part, measure: Measure, partIndex: number,
-  arpeggios: Map<Note, ArpeggiateXml[]>,
+  score: Score, measure: Measure, partIndex: number, clef: ReturnType<typeof clefForPart>,
+  arpeggios: Map<Note, ArpeggiateXml[]>, measureKeys: readonly KeyMark[],
+  divisions: number,
 ): string {
-  const clef = clefForPart(part);
   let result = "";
   // Deliberately leave page and system breaks to the destination application.
   // JPEditor's breaks describe its jianpu page geometry, not conventional-staff
   // engraving. Importing all of them into Dorico can force dozens of systems
   // into one music frame, while MuseScore silently reflows the same file.
-  result += attributesXml(measure, measure.index === 0, clef);
+  const openingKey = measureKeys.find(mark => mark.offset.equals(0));
+  const keyMarks = measureKeys.filter(mark => !mark.offset.equals(0));
+  result += attributesXml(measure, measure.index === 0, clef, divisions, openingKey);
   result += barlineXml(measure, "left");
-  if (partIndex === 0) result += tempoDirections(score, measure.index);
-  result += textDirections(score, partIndex, measure.index);
-  const keyMarks = score.keyMarks
-    .filter((mark) => mark.measure === measure.index)
-    .sort((left, right) => left.offset.compareTo(right.offset));
-  const zeroKey = keyMarks.find((mark) => mark.offset.equals(new Fraction(0)));
-  if (zeroKey) result += keyAttributes(zeroKey.fifths);
-  let keyMarkIndex = zeroKey ? keyMarks.indexOf(zeroKey) + 1 : 0;
-
+  if (partIndex === 0) result += tempoDirections(score, measure.index, divisions);
+  result += textDirections(score, partIndex, measure.index, divisions);
   const chords = measure.entries
     .filter((entry): entry is Chord => entry instanceof Chord && entry.duration !== undefined);
   const voices = new Map<number, Chord[]>();
@@ -506,29 +507,42 @@ function measureContents(
     voices.set(voice, items);
   }
   const orderedVoices = [...voices].sort(([left], [right]) => left - right);
-  let previousCursor = 0;
+  if (orderedVoices.length === 0) orderedVoices.push([1, []]);
+  let cursor = 0;
+  const moveTo = (position: number): void => {
+    if (position > cursor) result += `<forward><duration>${position - cursor}</duration></forward>`;
+    if (position < cursor) result += `<backup><duration>${cursor - position}</duration></backup>`;
+    cursor = position;
+  };
   orderedVoices.forEach(([voice, entries], voiceIndex) => {
-    if (voiceIndex > 0 && previousCursor > 0) {
-      result += `<backup><duration>${previousCursor}</duration></backup>`;
-    }
-    let cursor = 0;
+    moveTo(0);
+    let fifths = openingKey?.fifths ?? measure.key.fifths;
+    let keyIndex = 0;
+    const nextKey = (): void => {
+      const mark = keyMarks[keyIndex++];
+      fifths = mark.fifths;
+      if (voiceIndex === 0) {
+        moveTo(ticks(mark.offset, divisions));
+        result += keyAttributes(fifths);
+      }
+    };
     entries.sort((left, right) => left.position.compareTo(right.position));
     for (const chord of entries) {
-      const position = ticks(chord.position);
-      if (position > cursor) {
-        result += `<forward><duration>${position - cursor}</duration></forward>`;
-      } else if (position < cursor) {
-        result += `<backup><duration>${cursor - position}</duration></backup>`;
-      }
-      while (keyMarkIndex < keyMarks.length && ticks(keyMarks[keyMarkIndex].offset) <= position) {
-        const keyMark = keyMarks[keyMarkIndex++];
-        if (keyMark.offset.compareTo(new Fraction(0)) > 0) result += keyAttributes(keyMark.fifths);
-      }
-      result += chordXml(chord, voice, measure.key.fifths, arpeggios);
-      cursor = position + ticks(chord.duration ?? new Fraction(0));
+      const position = ticks(chord.position, divisions);
+      while (keyIndex < keyMarks.length && keyMarks[keyIndex].offset.compareTo(chord.position) <= 0) nextKey();
+      moveTo(position);
+      result += chordXml(chord, voice, fifths, arpeggios, divisions);
+      cursor = position + ticks(chord.duration ?? new Fraction(0), divisions);
     }
-    previousCursor = cursor;
+    // A key may change during the last sustained note or on a silent staff.
+    // Write it at its own position and restore the voice cursor for the barline.
+    if (voiceIndex === 0 && keyIndex < keyMarks.length) {
+      const end = cursor;
+      while (keyIndex < keyMarks.length) nextKey();
+      moveTo(end);
+    }
   });
+  moveTo(ticks(measure.duration, divisions));
   result += barlineXml(measure, "right");
   return result;
 }
@@ -624,16 +638,19 @@ function creditsXml(score: Score): string {
 /** Serialize the editable jianpu Score as standards-based MusicXML partwise. */
 export function scoreToMusicXml(score: Score): string {
   if (score.parts.length === 0) throw new Error("当前乐谱没有可导出的声部");
+  const divisions = scoreTickDivision(score, DIVISIONS, 0x7fffffff);
   const arpeggios = arpeggioExport(score);
+  const keys = keyMarksByMeasure(score.keyMarks);
   const partList = partListXml(score);
   const parts = score.parts.map((part, partIndex) => {
+    const clef = clefForPart(part);
     const measures = part.measures.map((measure, measureIndex) => {
       const number = measure.pickup || measure.displayNumber === null
         ? "0"
         : String(measure.displayNumber ?? measureIndex + 1);
       const implicit = measure.pickup || measure.displayNumber === null ? ' implicit="yes"' : "";
       return `<measure number="${xml(number)}"${implicit}>`
-        + measureContents(score, part, measure, partIndex, arpeggios.notes)
+        + measureContents(score, measure, partIndex, clef, arpeggios.notes, keys.get(measure.index) ?? [], divisions)
         + "</measure>";
     }).join("");
     return `<part id="P${partIndex + 1}">${measures}</part>`;

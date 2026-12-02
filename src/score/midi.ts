@@ -3,7 +3,8 @@
 // Note timing comes from buildTimeline (shared with the in-editor player), so the
 // exported MIDI honors the expanded play order (repeats / voltas / D.C. / D.S.).
 
-import { Score } from "./score";
+import { approximateFraction, Fraction } from "../common/fraction";
+import { Score, scoreTickDivision } from "./score";
 import { scorePartTrackName } from "./part-label";
 import {
   buildTimeline,
@@ -15,6 +16,36 @@ import {
 } from "./timeline";
 
 const PPQ = 960;
+// General MIDI channel 10 (zero-based 9) is reserved for percussion.
+const MELODIC_CHANNELS = Array.from({ length: 16 }, (_, index) => index).filter(channel => channel !== 9);
+
+/** Find a legal SMF division for all performed releases/attacks, including
+ * grace notes and rolled chords whose offsets are finer than the notation. */
+export function exactMidiTickDivision(times: readonly number[]): number | null {
+  if (times.some(time => !Number.isFinite(time) || time < 0)) return null;
+  const represents = (ppq: number): boolean => times.every(time => {
+    const restored = Math.round(time * ppq) / ppq;
+    return Math.abs(restored - time) < 1e-8 && Math.round(restored * 1e8) === Math.round(time * 1e8);
+  });
+  if (represents(PPQ)) return PPQ;
+  let needed = 1;
+  for (const time of new Set(times)) {
+    const denominator = approximateFraction(time).denominator;
+    needed *= new Fraction(denominator, needed).numerator;
+    if (needed > 0x7fff) break;
+  }
+  const preferred = needed * new Fraction(PPQ, needed).numerator;
+  if (preferred <= 0x7fff && represents(preferred)) return preferred;
+  const exact = Math.ceil(PPQ / needed) * needed;
+  if (exact <= 0x7fff && represents(exact)) return exact;
+  for (let ppq = 2 * PPQ; ppq <= 0x7fff; ppq += PPQ) if (represents(ppq)) return ppq;
+  return null;
+}
+
+/** Export precision is independent of the score's playback/notation clock. */
+export interface MidiExportOptions extends PlayOptions {
+  ppq?: number;
+}
 
 interface Ev {
   tick: number;
@@ -32,7 +63,7 @@ function varLen(n: number): number[] {
   return bytes;
 }
 
-function trackChunk(events: Ev[]): number[] {
+function trackChunk(events: Ev[], endTick: number): number[] {
   events.sort((a, b) => a.tick - b.tick || a.order - b.order);
   const body: number[] = [];
   let prev = 0;
@@ -41,7 +72,7 @@ function trackChunk(events: Ev[]): number[] {
     body.push(...e.data);
     prev = e.tick;
   }
-  body.push(...varLen(0), 0xff, 0x2f, 0x00); // end of track
+  body.push(...varLen(Math.max(0, endTick - prev)), 0xff, 0x2f, 0x00); // include written trailing silence
   const len = body.length;
   return [0x4d, 0x54, 0x72, 0x6b, (len >> 24) & 0xff, (len >> 16) & 0xff, (len >> 8) & 0xff, len & 0xff, ...body];
 }
@@ -52,13 +83,14 @@ function tempoData(bpm: number): number[] {
   return [0xff, 0x51, 0x03, (mpqn >> 16) & 0xff, (mpqn >> 8) & 0xff, mpqn & 0xff];
 }
 
-function tempoTrack(tempo: TempoTimeline): number[] {
+function tempoTrack(tempo: TempoTimeline, ppq: number, duration: number): number[] {
   // SMF has point tempo events rather than a ramp primitive. Sample each
   // linear segment at a 1/64-note grid; this is fine enough for native
   // playback while keeping even long scores compact.
   const bpmByTick = new Map<number, number>();
   const add = (quarter: number, bpm: number): void => {
-    bpmByTick.set(Math.max(0, Math.round(quarter * PPQ)), bpm);
+    if (quarter > duration) return;
+    bpmByTick.set(Math.max(0, Math.round(quarter * ppq)), bpm);
   };
   add(0, tempo.initialBpm);
   for (const segment of tempo.segments) {
@@ -82,11 +114,13 @@ function tempoTrack(tempo: TempoTimeline): number[] {
       order: 0,
       data: tempoData(bpm),
     }));
-  return trackChunk(events);
+  return trackChunk(events, Math.round(duration * ppq));
 }
 
-function partTrack(notes: TimedNote[], partIdx: number, trackName: string, opts?: PlayOptions): number[] {
-  const channel = partIdx & 0x0f;
+function partTrack(notes: TimedNote[], partIdx: number, channel: number, trackName: string, ppq: number,
+  takeAdditionalChannel: () => number, endTick: number, opts?: PlayOptions): number[] {
+  const channels = [channel];
+  const soundingUntil = new Map<string, number>();
   const events: Ev[] = [];
   const nameBytes = [...new TextEncoder().encode(trackName)];
   if (nameBytes.length > 0) {
@@ -95,35 +129,56 @@ function partTrack(notes: TimedNote[], partIdx: number, trackName: string, opts?
   // Channel Volume (CC7) at tick 0 sets this part's level in the GM synth.
   const vol = Math.round(partGain(opts, partIdx) * 127);
   events.push({ tick: 0, order: 0, data: [0xb0 | channel, 0x07, vol & 0x7f] });
-  for (const n of notes) {
-    if (n.part !== partIdx) continue;
-    const start = Math.round(n.t0 * PPQ);
-    const end = Math.round(n.t1 * PPQ);
-    events.push({ tick: start, order: 1, data: [0x90 | channel, n.pitch & 0x7f, 100] });
-    events.push({ tick: end, order: 0, data: [0x80 | channel, n.pitch & 0x7f, 0] });
+  for (const n of notes.filter((note) => note.part === partIdx).sort((a, b) => a.t0 - b.t0)) {
+    const start = Math.round(n.t0 * ppq);
+    const end = Math.round(n.t1 * ppq);
+    // MIDI note-offs identify channel + pitch, not a particular occurrence.
+    // Overlapping equal pitches therefore need separate channels to retain
+    // nested/unequal releases. Channels stay dedicated to this part, keeping
+    // its track/hand and volume while avoiding another part's active notes.
+    let noteChannel = channels.find((candidate) => (soundingUntil.get(`${candidate}:${n.pitch}`) ?? -1) <= start);
+    if (noteChannel === undefined) {
+      noteChannel = takeAdditionalChannel();
+      channels.push(noteChannel);
+      events.push({ tick: 0, order: 0, data: [0xb0 | noteChannel, 0x07, vol & 0x7f] });
+    }
+    soundingUntil.set(`${noteChannel}:${n.pitch}`, end);
+    events.push({ tick: start, order: 1, data: [0x90 | noteChannel, n.pitch & 0x7f, 100] });
+    events.push({ tick: end, order: 0, data: [0x80 | noteChannel, n.pitch & 0x7f, 0] });
   }
-  return trackChunk(events);
+  return trackChunk(events, endTick);
 }
 
-export function scoreToMidi(score: Score, opts?: PlayOptions): Uint8Array {
+export function scoreToMidi(score: Score, opts?: MidiExportOptions): Uint8Array {
   return timelineToMidi(score, buildTimeline(score), opts);
 }
 
 /** Native playback consumes the same filtered events as browser playback. */
-export function timelineToMidi(score: Score, timeline: Timeline, opts?: PlayOptions): Uint8Array {
+export function timelineToMidi(score: Score, timeline: Timeline, opts?: MidiExportOptions): Uint8Array {
+  const ppq = opts?.ppq ?? exactMidiTickDivision([
+    timeline.duration, ...timeline.notes.flatMap(note => [note.t0, note.t1]),
+  ]) ?? scoreTickDivision(score, PPQ, 0x7fff);
+  if (!Number.isInteger(ppq) || ppq < 1 || ppq > 0x7fff) throw new Error("SCORE_MIDI_PPQ_INVALID");
   const { notes, tempo } = timeline;
   const ntracks = 1 + score.parts.length;
   const header = [
     0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, // MThd, len 6
     0, 1, // format 1
     (ntracks >> 8) & 0xff, ntracks & 0xff,
-    (PPQ >> 8) & 0xff, PPQ & 0xff, // division (ticks per quarter)
+    (ppq >> 8) & 0xff, ppq & 0xff, // division (ticks per quarter)
   ];
-  const out: number[] = [...header, ...tempoTrack(tempo)];
+  const out: number[] = [...header, ...tempoTrack(tempo, ppq, timeline.duration)];
+  if (score.parts.length > MELODIC_CHANNELS.length) throw new Error("SCORE_MIDI_POLYPHONY_CHANNEL_LIMIT");
+  const spareChannels = MELODIC_CHANNELS.slice(score.parts.length);
+  const takeAdditionalChannel = (): number => {
+    const channel = spareChannels.shift();
+    if (channel === undefined) throw new Error("SCORE_MIDI_POLYPHONY_CHANNEL_LIMIT");
+    return channel;
+  };
   for (let i = 0; i < score.parts.length; i++) {
     const part = score.parts[i];
     const trackName = scorePartTrackName(score, part, i);
-    out.push(...partTrack(notes, i, trackName, opts));
+    out.push(...partTrack(notes, i, MELODIC_CHANNELS[i], trackName, ppq, takeAdditionalChannel, Math.round(timeline.duration * ppq), opts));
   }
   return new Uint8Array(out);
 }

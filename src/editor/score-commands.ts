@@ -2,7 +2,7 @@ import { Fraction } from "../common/fraction";
 import type { NoteTimingDivision } from "../score/note-timing";
 import type { ScoreInteractionMode } from "./input-mode";
 import { inputKeyAt } from "./input-mode";
-import { Chord, Key, MusicCommon, type Note, type Score } from "../score/score";
+import { Chord, Key, MusicCommon, type Note, type Score, type InputTupletCount } from "../score/score";
 import { dedupeInputTargets, inputTargetFromNote, inputTargetChord, type InputTarget } from "./multi-input";
 import { staffLetterPitch, staffPitchSpec, type StaffPitchSpec } from "./staff-edit";
 import { ensureInputMeasure } from "../score/input-edit";
@@ -14,6 +14,9 @@ export type ScoreLetter = "C" | "D" | "E" | "F" | "G" | "A" | "B";
 export type ScoreMarkKind = "tempo" | "accel" | "rit" | "key" | "meter" | "text"
   | "upper-mordent" | "lower-mordent" | "trill" | "fermata" | "grace" | "arpeggio"
   | "cross-arpeggio" | "triplet" | "slur";
+export const tupletLabel: Record<InputTupletCount, string> = {
+  3: "三连音", 5: "五连音", 6: "六连音", 7: "七连音", 9: "九连音",
+};
 export interface ScoreObjectRef { revision: number; id: string }
 export interface ScoreNoteRef { revision: number; id: string }
 export interface ScoreInputPosition {
@@ -70,7 +73,8 @@ export type ScoreCommand =
   | { type: "select-object"; ref: ScoreObjectRef }
   | { type: "edit-object"; ref?: ScoreObjectRef }
   | { type: "delete-object"; ref?: ScoreObjectRef }
-  | { type: "add-mark"; kind: ScoreMarkKind }
+  | { type: "add-mark"; kind: "triplet"; count?: InputTupletCount }
+  | { type: "add-mark"; kind: Exclude<ScoreMarkKind, "triplet"> }
   | { type: "insert-measure"; side: "before" | "after" }
   | { type: "delete-measures" }
   | { type: "clear-selection" }

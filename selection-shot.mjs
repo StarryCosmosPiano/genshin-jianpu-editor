@@ -65,24 +65,15 @@ try {
     app.loadText(text, "selection-fixture.jpwabc");
   }, fixture);
   const scoreSettingsButton = page.locator("#btn-score-settings");
-  const unavailableScoreSettings = await scoreSettingsButton.evaluate((button) => ({
-    unavailable: button.classList.contains("format-unavailable"),
-    ariaDisabled: button.getAttribute("aria-disabled"),
-    title: button.getAttribute("title"),
-  }));
-  if (!unavailableScoreSettings.unavailable
-    || unavailableScoreSettings.ariaDisabled !== "true"
-    || unavailableScoreSettings.title !== "JPW 格式不支持乐谱设置") {
-    throw new Error(
-      `JPW score settings button did not expose its unavailable state: ${
-        JSON.stringify(unavailableScoreSettings)
-      }`,
-    );
+  await scoreSettingsButton.click();
+  const jpwSettings = page.getByRole("dialog", { name: "乐谱", exact: true });
+  await jpwSettings.waitFor();
+  if (await scoreSettingsButton.getAttribute("aria-disabled") !== "false"
+    || !await jpwSettings.getByRole("button", { name: "转换为键盘谱" }).isVisible()) {
+    throw new Error("JPW score settings must expose its format conversion");
   }
-  await scoreSettingsButton.click({ force: true });
-  await page.waitForFunction(() =>
-    document.querySelector("#toolbar-notice.visible")?.textContent
-      === "JPW 格式不支持乐谱设置");
+  await page.keyboard.press("Escape");
+  await jpwSettings.waitFor({ state: "hidden" });
 
   const dropped = await page.evaluate((text) => {
     const file = new File([text], "drag-import.jpwabc", {
@@ -1039,6 +1030,24 @@ KeyAndMeters = {1=A,4/4}
     throw new Error(`JPW keyboard/number conversion is inaccurate: ${JSON.stringify(jpwFormatConversion)}`);
   }
 
+  const formatPanel = page.locator('#inspector-pane[data-inspector-id="score"]');
+  await page.locator("#btn-score-settings").click();
+  await formatPanel.getByRole("tab", { name: "基本", exact: true }).click();
+  await formatPanel.getByRole("textbox", { name: "标题", exact: true }).fill("保留转换前的标题");
+  await formatPanel.getByRole("tab", { name: "谱型与声部", exact: true }).click();
+  await formatPanel.getByRole("button", { name: "转换为 JPW 简谱" }).click();
+  await formatPanel.getByText("请先应用或取消上面的修改，再转换格式。", { exact: true }).waitFor();
+  if (await page.evaluate(() => window.__app.documentFormat !== "keyboard")) {
+    throw new Error("Converting a format with an unapplied draft changed the document");
+  }
+  await formatPanel.getByRole("button", { name: "应用到当前乐谱" }).click();
+  await page.waitForFunction(() => window.__app.painter.score.title === "保留转换前的标题");
+  await page.locator("#btn-score-settings").click();
+  await formatPanel.getByRole("tab", { name: "谱型与声部", exact: true }).click();
+  await formatPanel.getByRole("button", { name: "转换为 JPW 简谱" }).click();
+  await page.waitForFunction(() => window.__app.documentFormat === "jpw"
+    && window.__app.getText().includes("保留转换前的标题"));
+
   const voicedRestConversion = await page.evaluate(async (text) => {
     const app = window.__app;
     app.documentFormat = "jpw";
@@ -1166,6 +1175,7 @@ A../S../D../F../
   if (settingsTitle !== "乐谱") {
     throw new Error(`top score settings did not open the current-score editor: ${settingsTitle}`);
   }
+  await scoreSettingsBox.getByRole("tab", { name: "谱型与声部", exact: true }).click();
   const keyboardLabelsToggle = scoreSettingsBox.locator("label.modal-row")
     .filter({ hasText: "谱面显示键盘按键" }).locator('input[type="checkbox"]');
   const tieAsZeroRow = scoreSettingsBox.locator("label.modal-row")
@@ -1180,6 +1190,7 @@ A../S../D../F../
   if (await tieAsZeroRow.isVisible() || await hideTieLabelsRow.isVisible()) {
     throw new Error("keyboard continuation display options remained visible with key labels disabled");
   }
+  await scoreSettingsBox.getByRole("tab", { name: "基本", exact: true }).click();
   const tempoInput = scoreSettingsBox.locator("label.modal-row")
     .filter({ hasText: "速度（BPM）" }).locator("input");
   await tempoInput.fill("123");
@@ -1336,6 +1347,7 @@ A../S../D../F../
   await page.locator("#btn-file-menu").click();
   await page.locator("#btn-options").click();
   let optionsBox = page.locator(".options-box");
+  await optionsBox.getByRole("tab", { name: "声部", exact: true }).click();
   let textColorToggle = optionsBox.locator("label.modal-row")
     .filter({ hasText: "文本声部着色" }).locator('input[type="checkbox"]');
   if (!await textColorToggle.isChecked()) {
@@ -1357,6 +1369,7 @@ A../S../D../F../
   await page.locator("#btn-file-menu").click();
   await page.locator("#btn-options").click();
   optionsBox = page.locator(".options-box");
+  await optionsBox.getByRole("tab", { name: "声部", exact: true }).click();
   textColorToggle = optionsBox.locator("label.modal-row")
     .filter({ hasText: "文本声部着色" }).locator('input[type="checkbox"]');
   if (await textColorToggle.isChecked()) {
@@ -1528,9 +1541,15 @@ Tempo = {90}
       incoming: document.querySelectorAll("#score-pane .tie-system-incoming").length,
       outgoing: document.querySelectorAll("#score-pane .tie-system-outgoing").length,
       musicScale: app.painter.layout.options.musicLength(1),
-      curveHeights: [...document.querySelectorAll(
+      fragments: [...document.querySelectorAll(
         "#score-pane .tie-system-incoming path, #score-pane .tie-system-outgoing path",
-      )].map((path) => path.getBBox().height),
+      )].map((path) => {
+        const box = path.getBBox(), incoming = !!path.closest(".tie-system-incoming");
+        const cutX = box.x + box.width * (incoming ? 0.08 : 0.92);
+        return { height: box.height,
+          highAtCut: path.isPointInFill(new DOMPoint(cutX, box.y + box.height * 0.04)),
+          lowAtCut: path.isPointInFill(new DOMPoint(cutX, box.y + box.height * 0.9)) };
+      }),
       tied: continuations.length === 2 && continuations.every((chord) =>
         chord?.notes.every((note) =>
           note.tieEnd && note.tiePrev && note.tiePrev.tieNext === note)),
@@ -1542,9 +1561,9 @@ Tempo = {90}
     || crossSystemContinuation.outgoing < 2
     || !crossSystemContinuation.tied
     || !crossSystemContinuation.transparent
-    || crossSystemContinuation.curveHeights.length < 4
-    || crossSystemContinuation.curveHeights.some((height) =>
-      height / crossSystemContinuation.musicScale < 3 - 1e-4)
+    || crossSystemContinuation.fragments.length < 4
+    || crossSystemContinuation.fragments.some(({ height, highAtCut, lowAtCut }) =>
+      height / crossSystemContinuation.musicScale < 3 - 1e-4 || !highAtCut || lowAtCut)
     || crossSystemContinuation.fills.length < 2
     || crossSystemContinuation.fills.some((fill) => !fill || fill === "#000000")) {
     throw new Error(

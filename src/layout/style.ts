@@ -3,6 +3,8 @@ import { A4_NOTATION_SCALE } from "./notation-density";
 export type RhythmGuideDivision = 1 | 2 | 4 | 8 | 16 | 32 | 64;
 export type RhythmGuideMode = "auto" | "manual";
 
+export const DEFAULT_SCORE_FONT_SIZE = 25;
+
 /** Global engraving controls shared by every numbered-notation document. */
 export interface EngravingStyle {
   /** Scale all page content, including text, without changing the paper size. */
@@ -73,11 +75,11 @@ export interface EngravingStyle {
 export const DEFAULT_ENGRAVING_STYLE: Readonly<EngravingStyle> = Object.freeze({
   contentScale: 1,
   notationScale: A4_NOTATION_SCALE,
-  numberScale: 0.6,
+  numberScale: 0.65,
   numberBold: false,
   chordRowGap: 0.88,
   octaveDotScale: 1,
-  octaveDotDistance: 0.75,
+  octaveDotDistance: 1,
   octaveDotClearance: 1.35,
   accidentalScale: 1,
   accidentalGapScale: 1,
@@ -85,7 +87,7 @@ export const DEFAULT_ENGRAVING_STYLE: Readonly<EngravingStyle> = Object.freeze({
   noteGapScale: 0.8,
   rhythmicSpacingEnabled: true,
   rhythmicSpacingExponent: 1,
-  measuresPerSystem: 6,
+  measuresPerSystem: 4,
   justifyLastSystem: true,
   systemGapScale: 1,
   publicationTitleScale: 1,
@@ -100,15 +102,15 @@ export const DEFAULT_ENGRAVING_STYLE: Readonly<EngravingStyle> = Object.freeze({
   publicationCreditScale: 1,
   publicationCreditX: 1,
   publicationCreditYOffset: 0,
-  publicationFirstSystemGap: 0.88,
+  publicationFirstSystemGap: 0.9,
   rhythmGuideEnabled: true,
-  rhythmGuideMode: "auto",
-  rhythmGuideDivision: 4,
+  rhythmGuideMode: "manual",
+  rhythmGuideDivision: 16,
   rhythmGuideDotted: false,
   pianoHandGap: 1.4,
   braceWidthScale: 0.35,
   braceStrokeWidth: 3.2,
-  pianoLeftLineWidth: 1.8,
+  pianoLeftLineWidth: 1.5,
   pianoConnectorScale: 1,
   connectBarlines: false,
   barlineWidth: 1.3,
@@ -118,8 +120,7 @@ export const DEFAULT_ENGRAVING_STYLE: Readonly<EngravingStyle> = Object.freeze({
 
 export const ENGRAVING_STYLE_SETTINGS_VERSION = 2;
 
-/** Migrate former defaults once per version: the brace pair before v1 and the
- * four-measure target before v2. Preserve other settings and custom values. */
+/** Migrate the former brace pair while preserving saved page-density preferences. */
 export function restorePersistedEngravingStyle(
   value: Partial<EngravingStyle> | null | undefined,
   version: unknown,
@@ -133,12 +134,7 @@ export function restorePersistedEngravingStyle(
     ? { ...value, braceWidthScale: DEFAULT_ENGRAVING_STYLE.braceWidthScale,
       braceStrokeWidth: DEFAULT_ENGRAVING_STYLE.braceStrokeWidth }
     : value;
-  // Older installations persisted the former target of four measures. Move
-  // that exact default to the denser six-measure A4 setting on upgrade.
-  const source = needsVersionSave && braceSource?.measuresPerSystem === 4
-    ? { ...braceSource, measuresPerSystem: DEFAULT_ENGRAVING_STYLE.measuresPerSystem }
-    : braceSource;
-  return { style: normalizeEngravingStyle(source), needsVersionSave };
+  return { style: normalizeEngravingStyle(braceSource), needsVersionSave };
 }
 
 export type NumericEngravingStyleKey = Exclude<

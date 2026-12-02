@@ -12,20 +12,21 @@ function showFileDropTarget(active: boolean): void {
 
 async function importDroppedBytes(
   app: App,
+  current: () => boolean,
   bytes: Uint8Array,
   name: string,
   mime = "",
   nativePath = false,
 ): Promise<void> {
   if (isRecognitionFile(name, mime)) {
-    if (!(await app.recognizeBytes("musicpp", {
+    await app.recognizeBytes("musicpp", {
       bytes,
       mime: mime || undefined,
       path: nativePath ? name : null,
-    }))) return;
+    }, current);
     return;
   }
-  if (!(await app.importBytes(bytes, name))) return;
+  if (!(await app.importBytes(bytes, name, { current })) || !current()) return;
   if (nativePath && !isMidiFile(name)) app.rememberLastFile(name);
 }
 
@@ -50,8 +51,13 @@ export async function wireDragDrop(
       showFileDropTarget(false);
       const path = event.payload.paths.find((candidate) => isSupportedImportFile(candidate));
       if (!path) return;
-      if (!(await beforeImport())) return;
-      await importDroppedBytes(app, await readFile(path), path, "", true);
+      const current = app.beginDocumentRead();
+      if (!(await beforeImport()) || !current()) return;
+      try {
+        await importDroppedBytes(app, current, await readFile(path), path, "", true);
+      } catch (error) {
+        if (current()) app.reportFileStatus(`拖入文件失败：${error instanceof Error ? error.message : String(error)}`);
+      }
     });
     return;
   }
@@ -82,12 +88,12 @@ export async function wireDragDrop(
     showFileDropTarget(false);
     const file = files.find((candidate) => isSupportedImportFile(candidate.name, candidate.type));
     if (!file) return;
-    if (!(await beforeImport())) return;
-    await importDroppedBytes(
-      app,
-      new Uint8Array(await file.arrayBuffer()),
-      file.name,
-      file.type,
-    );
+    const current = app.beginDocumentRead();
+    if (!(await beforeImport()) || !current()) return;
+    try {
+      await importDroppedBytes(app, current, new Uint8Array(await file.arrayBuffer()), file.name, file.type);
+    } catch (error) {
+      if (current()) app.reportFileStatus(`拖入文件失败：${error instanceof Error ? error.message : String(error)}`);
+    }
   }, true);
 }

@@ -178,7 +178,7 @@ try {
   await openExport("PNG（全部页面）");
   assert(await page.getByLabel("压缩为 ZIP 文件", { exact: true }).isChecked());
   await page.getByLabel("导出刻度线", { exact: true }).check();
-  for (let index = 1; index < virtual.total; index++) await page.getByRole("button", { name: "下一页", exact: true }).click();
+  for (let index = 1; index < virtual.total; index++) await page.locator(".watermark-dialog").getByRole("button", { name: "下一页", exact: true }).click();
   const lastSamples = await guideSamples();
   const ruledZip = unzipSync(await downloadExport(true, "virtual-rulers.zip"));
   await openExport("PNG（全部页面）");

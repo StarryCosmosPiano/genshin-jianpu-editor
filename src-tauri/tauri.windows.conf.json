@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime.dll": "onnxruntime.dll",
+      "../native-deps/windows-x64/onnxruntime-1.24.2/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
+      "../native-deps/windows-x64/onnxruntime-1.24.2/LICENSE": "licenses/onnxruntime/LICENSE",
+      "../native-deps/windows-x64/onnxruntime-1.24.2/ThirdPartyNotices.txt": "licenses/onnxruntime/ThirdPartyNotices.txt",
+      "../native-deps/windows-x64/onnxruntime-1.24.2/Privacy.md": "licenses/onnxruntime/Privacy.md",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140_1.dll": "msvcp140_1.dll",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140_1.dll": "vcruntime140_1.dll",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-zh-CN.rtf": "licenses/vc-runtime/LICENSE-zh-CN.rtf",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/msvcp140.dll": "msvcp140.dll",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/vcruntime140.dll": "vcruntime140.dll",
+      "../native-deps/windows-x64/vc-runtime-14.44.35211/LICENSE-en.rtf": "licenses/vc-runtime/LICENSE-en.rtf",
+      "../LICENSE": "licenses/project/LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "licenses/project/THIRD_PARTY_NOTICES.md",
+      "../native-deps/licenses/Bravura-OFL.txt": "licenses/Bravura-OFL.txt",
+      "../public/redist/vexflow-LICENSE.txt": "licenses/vexflow-LICENSE.txt",
+      "../native-deps/windows-x64/manifest.json": "licenses/windows-runtime-manifest.json"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      }
+    }
+  }
+}

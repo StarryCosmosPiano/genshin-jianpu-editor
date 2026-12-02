@@ -1,7 +1,7 @@
 // Ported from JpwImport (mp/score/jpw.kt lines 13-340).
 // Builds a Score from a parsed .jpwabc JpwFile (the .jpwabc edit path).
 
-import { Fraction } from "../common/fraction";
+import { approximateFraction, Fraction } from "../common/fraction";
 import { setChordArpeggioPitchGroups } from "./arpeggio";
 import { parseHeaderTypography } from "./header-typography";
 import {
@@ -13,6 +13,7 @@ import {
 } from "../jpword/jpwfile";
 import type { NoteContext } from "../jpword/parser/JpwabcParser";
 import {
+  alignJpwWrittenAccidentals,
   BarStyle,
   BarlineEntry,
   Chord,
@@ -30,6 +31,7 @@ import {
   RepeatSpec,
   Score,
   KeyMark,
+  keyMarksByMeasure,
   CrossPartArpeggio,
   ScoreTextMark,
   type ChordOrnament,
@@ -44,8 +46,11 @@ import {
 } from "./note-timing";
 
 class JpState {
-  inTuplet = false;
+  tuplet: Tuplet | null = null;
+  innerSlur = false;
+  constructor(readonly part: Part) {}
   alter: Record<string, number> = {};
+  writtenAlter: Record<string, number> = {};
   basePitch = 0;
   fifths = 0;
 }
@@ -63,7 +68,7 @@ function calcPitch(stat: JpState, nt: Note): void {
   let res = stat.basePitch;
   res += nt.jpOctave * 12;
   res += MusicCommon.stepToPitch(nt.number);
-  nt.step = MusicCommon.jpToStep(nt.number, stat.basePitch);
+  nt.step = MusicCommon.jpToStep(nt.number, stat.basePitch, stat.fifths);
   switch (nt.jpAlter) {
     case " ": break;
     case "b": stat.alter[nt.number] = -1; break;
@@ -72,6 +77,11 @@ function calcPitch(stat: JpState, nt: Note): void {
   }
   res += stat.alter[nt.number] ?? 0;
   nt.pitch = res;
+  // JPW accidentals are relative to the scale degree. In a flat key #b
+  // cancels the previous degree alteration and restores the key's flat; it
+  // must not be erased or interpreted as a natural of the absolute letter.
+  nt.alter = MusicCommon.getAlter(nt.step, stat.fifths) + (stat.alter[nt.number] ?? 0);
+  nt.octave = (nt.pitch - nt.alter - MusicCommon.stepToPitch(nt.step)) / 12 - 1;
 }
 
 /** Parentheses have the same visual shape for slurs and ties in JPW text.
@@ -113,15 +123,11 @@ function makeChord(note: NoteContext, mea: Measure, stat: JpState): Chord {
   const res = new Chord(mea);
   res.beats = 1;
   let txt = note.Note().getText();
-  const tupletText = "{(3}";
-  const inTupletBefore = stat.inTuplet;
-  const tupletBegins = txt.includes(tupletText);
-  if (tupletBegins) {
-    if (stat.inTuplet) throw new Error("");
-    stat.inTuplet = true;
-    txt = txt.replace(tupletText, "");
+  const group = /\{\(([0-9])\}/.exec(txt);
+  if (group) {
+    if (stat.tuplet) throw new Error("JPW_TUPLET_NESTED");
+    txt = txt.replace(group[0], "");
   }
-  const inTupletForChord = inTupletBefore || tupletBegins;
   // 演奏记号 {DunYin|BoYin|YanYin|ZhongYin}（Jpwabc.g4 Articulation）。目前仅渲染延音(fermata)。
   const artMatch = txt.match(/\{(?:DunYin|BoYin|YanYin|ZhongYin)(?:,(?:DunYin|BoYin|YanYin|ZhongYin))*\}/);
   if (artMatch) {
@@ -162,9 +168,20 @@ function makeChord(note: NoteContext, mea: Measure, stat: JpState): Chord {
   // Keep the melodic/top note at index 0 because lyrics, ties, selection and
   // several legacy code paths intentionally use notes[0].
   res.notes.sort((a, b) => b.pitch - a.pitch);
+  alignJpwWrittenAccidentals(res, stat.basePitch, stat.writtenAlter);
   const nt = res.notes[0];
   res.rest = res.notes.every((n) => n.rest);
 
+  if (group) {
+    stat.tuplet = new Tuplet(nt, nt, Number(group[1]), undefined, stat.part);
+    stat.tuplet.voiceIndex = stat.part.voiceIndex;
+    nt.tupletBegin = true;
+  }
+  const tuplet = stat.tuplet;
+  if (tuplet) {
+    tuplet.last = nt;
+    for (const member of res.notes) member.tuplet = tuplet;
+  }
   const writtenPitch = bracket?.[0] ?? pitchTexts[0]!;
   for (const ch of musical.replace(writtenPitch, "")) {
     switch (ch) {
@@ -173,8 +190,11 @@ function makeChord(note: NoteContext, mea: Measure, stat: JpState): Chord {
       case ".": res.dot++; break;
       case "(": res.slurStart = true; break;
       case ")":
-        if (stat.inTuplet) {
-          stat.inTuplet = false;
+        if (stat.innerSlur) {
+          res.slurEnd = true;
+          stat.innerSlur = false;
+        } else if (stat.tuplet) {
+          stat.tuplet = null;
           nt.tupletEnd = true;
         } else {
           res.slurEnd = true;
@@ -183,91 +203,45 @@ function makeChord(note: NoteContext, mea: Measure, stat: JpState): Chord {
       default: break;
     }
   }
-  if (tupletBegins) nt.tupletBegin = true;
-  if (!stat.inTuplet && inTupletBefore) nt.tupletEnd = true;
+  if (stat.tuplet && !group && res.slurStart) stat.innerSlur = true;
   let dur = new Fraction(res.beats);
-  if (res.dot > 0) {
+  if (res.dot === 1) {
     dur = dur.timesInt(3);
     dur = dur.divInt(2);
   }
-  if (inTupletForChord) {
-    dur = dur.timesInt(2);
-    dur = dur.divInt(3);
-  }
+  if (tuplet) dur = tuplet.actualMemberDuration(dur);
   dur = dur.divInt(1 << res.beams);
   res.duration = dur;
   return res;
 }
 
-function updateTimeInf(p: Part): void {
-  let pos = new Fraction(0);
-  let inTuplet = false;
-  for (const m of p.measures) {
-    m.position = pos;
-    let mpos = new Fraction(0);
-    for (const ent of m.entries) {
-      ent.position = mpos;
-      if (!(ent instanceof Chord)) {
-        ent.duration = new Fraction(0);
-        continue;
+function updateTimeInf(part: Part): void {
+  let position = new Fraction(0);
+  const tuplets = new Set<Tuplet>();
+  for (const measure of part.measures) {
+    measure.position = position;
+    // A closing barline with no notes still owns one metered bar of silence.
+    let offset = measure.entries.some(entry => entry instanceof Chord) ? new Fraction(0) : measure.duration;
+    for (const entry of measure.entries) {
+      entry.position = offset;
+      if (entry instanceof Chord) {
+        offset = offset.plus(entry.duration!);
+        const tuplet = entry.notes[0]?.tuplet;
+        if (tuplet) tuplets.add(tuplet);
+      } else {
+        entry.duration = new Fraction(0);
       }
-      const ch = ent;
-      const tupletBegins = ch.notes.some((note) => note.tupletBegin);
-      const tupletEnds = ch.notes.some((note) => note.tupletEnd);
-      if (tupletBegins) inTuplet = true;
-      let dur = new Fraction(ch.beats);
-      dur = dur.divInt(1 << ch.beams);
-      if (ch.dot === 1) {
-        dur = dur.timesInt(3);
-        dur = dur.divInt(2);
-      }
-      if (inTuplet) {
-        dur = dur.timesInt(2);
-        dur = dur.divInt(3);
-      }
-      ch.duration = dur;
-      mpos = mpos.plus(dur);
-      if (tupletEnds) inTuplet = false;
     }
-    pos = pos.plus(mpos);
+    position = position.plus(offset);
   }
-}
-
-/** Restore one shared Tuplet object for every chord in a JPW `{(3}... )`
- * container.  The old importer paired only the opening and closing notes,
- * leaving variable middle members without tuplets during serialization. */
-function pairAllTupletMembers(part: Part): void {
-  const chords = part.measures.flatMap((measure) => measure.entries)
-    .filter((entry): entry is Chord => entry instanceof Chord);
-  let begin = -1;
-  for (let index = 0; index < chords.length; index++) {
-    const chord = chords[index];
-    if (chord.notes.some((note) => note.tupletBegin)) {
-      if (begin >= 0) begin = -1;
-      begin = index;
-    }
-    if (begin < 0 || !chord.notes.some((note) => note.tupletEnd)) continue;
-    const first = chords[begin].notes[0];
-    const last = chord.notes[0];
-    if (!first || !last || (first !== last && (first.tupletEnd || last.tupletBegin))) {
-      begin = -1;
-      continue;
-    }
-    const tuplet = new Tuplet(first, last);
-    tuplet.voiceIndex = part.voiceIndex;
-    for (let member = begin; member <= index; member++) {
-      for (const note of chords[member].notes) note.tuplet = tuplet;
-    }
-    tuplet.refreshTiming();
-    begin = -1;
-  }
+  for (const tuplet of tuplets) tuplet.refreshTiming();
 }
 
 function makePart(
   sec: VoiceSection,
   key: Key,
   ts: Time,
-  keyChanges: ReadonlyMap<number, number> = new Map(),
+  keyChanges: readonly KeyMark[],
 ): Part {
   const res = new Part();
   res.hand = sec.hand;
@@ -277,41 +251,57 @@ function makePart(
   let mea: Measure | null = null;
   let newMeasure = false;
   let slurChords: Chord[] | null = null;
-  const stat = new JpState();
+  const stat = new JpState(res);
   stat.basePitch = MusicCommon.getBasePitchOfKey(key);
   stat.fifths = key.fifths;
   let mid = 0;
   let currentTime = new Time(ts.beats, ts.beatType);
   let pendingTimeChange = false;
-  let currentFifths = key.fifths;
+  let pendingRepeatForward = false;
+  let keyIndex = 0;
+  let offset = new Fraction(0);
 
   for (const e of data.entry_list()) {
     const noteCtx = e.note();
     const barlineCtx = e.barline();
     const linebreakCtx = e.linebreak();
     const timeCtx = e.timesig();
-    if (noteCtx) {
+    const bar = barlineCtx?.Barline().getText();
+    if (bar === "|:") newMeasure = true;
+    if (noteCtx || barlineCtx) {
       if (mea === null || newMeasure) {
-        const changedFifths = keyChanges.get(mid);
-        if (changedFifths !== undefined) currentFifths = changedFifths;
-        stat.basePitch = MusicCommon.getBasePitchOfKey({
-          fifths: currentFifths,
-          name: "",
-        } as Key);
-        stat.fifths = currentFifths;
+        offset = new Fraction(0);
         stat.alter = {};
+        stat.writtenAlter = {};
         mea = new Measure(mid);
         mea.time = new Time(currentTime.beats, currentTime.beatType);
         mea.timeChange = mid > 0 && pendingTimeChange;
-        mea.key = new Key();
-        mea.key.fifths = currentFifths;
-        mea.keyChange = mid > 0 && changedFifths !== undefined;
+        mea.repeatForward = pendingRepeatForward || bar === "|:";
+        if (mea.repeatForward) mea.leftBarline = BarStyle.HEAVY_LIGHT;
+        pendingRepeatForward = false;
         pendingTimeChange = false;
         mid++;
         res.measures.push(mea);
         newMeasure = false;
       }
+      // KeyChanges uses real quarter-note offsets, including inside tuplets.
+      // A change during a sustained note governs the next attack in either bar.
+      while (keyIndex < keyChanges.length) {
+        const mark = keyChanges[keyIndex];
+        if (mark.measure > mea.index ||
+          (mark.measure === mea.index && mark.offset.compareTo(offset) > 0)) break;
+        stat.fifths = mark.fifths;
+        stat.basePitch = MusicCommon.getBasePitch(MusicCommon.keyNameOfFifths(mark.fifths));
+        stat.alter = {};
+        stat.writtenAlter = {};
+        if (mark.measure === mea.index && mark.offset.equals(0) && mea.index > 0) mea.keyChange = true;
+        keyIndex++;
+      }
+      if (offset.equals(0)) mea.key.fifths = stat.fifths;
+    }
+    if (noteCtx && mea) {
       const chord = makeChord(noteCtx, mea, stat);
+      offset = offset.plus(chord.duration!);
       // A serialized tie-chain middle chord is written as `(A (A) A)`, so it
       // simultaneously closes one arc and opens the next.  Pairing the first
       // segment clears its visual slur flags; retain this fact before pairing
@@ -329,21 +319,26 @@ function makePart(
         slurChords = [chord];
       }
       mea.entries.push(chord);
-    } else if (barlineCtx) {
-      const ent = new BarlineEntry(mea!);
-      const txt = barlineCtx.Barline().getText();
-      switch (txt) {
+    } else if (bar && mea) {
+      // A forward repeat is the left edge of its own measure. All other
+      // supported boundaries close the current measure, including an empty one.
+      if (bar === "|:") continue;
+      const ent = new BarlineEntry(mea);
+      switch (bar) {
         case "|": ent.style = BarStyle.REGULAR; break;
         case "|]": ent.style = BarStyle.LIGHT_HEAVY; break;
         case "[|]": ent.style = BarStyle.NONE; break;
         case "||": ent.style = BarStyle.LIGHT_LIGHT; break;
-        case "|:": ent.style = BarStyle.HEAVY_LIGHT; break;
-        case ":|": ent.style = BarStyle.LIGHT_HEAVY; break;
-        default: throw new Error(`bad barline: ${txt}`);
+        case ":|": case ":|:": case "::":
+          ent.style = BarStyle.LIGHT_HEAVY;
+          mea.repeatBackward = true;
+          pendingRepeatForward = bar !== ":|";
+          break;
+        default: throw new Error(`bad barline: ${bar}`);
       }
-      mea!.entries.push(ent);
+      mea.entries.push(ent);
+      mea.barline = ent.style;
       newMeasure = true;
-      stat.alter = {};
     } else if (timeCtx) {
       const match = /^(\d+)\/(\d+)/.exec(timeCtx.TimeSig().getText());
       if (match) {
@@ -365,45 +360,56 @@ function makePart(
   }
 
   updateTimeInf(res);
-  pairAllTupletMembers(res);
+  if (stat.tuplet) throw new Error("JPW_TUPLET_UNCLOSED");
   return res;
 }
 
-function parseKeyMarks(text: string | null): KeyMark[] {
-  const result: KeyMark[] = [];
+function parseAnnotations(text: string | null): Record<string, unknown> | null {
+  if (!text) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" ? value as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
+function parseKeyOffset(raw: unknown): Fraction | null {
+  if (typeof raw === "number") return raw >= 0 && raw <= Number.MAX_SAFE_INTEGER ? approximateFraction(raw) : null;
+  if (typeof raw !== "string" || !/^\d+(?:\/[1-9]\d*)?$/.test(raw)
+    || !raw.split("/").every(component => Number.isSafeInteger(Number(component)))) return null;
+  return Fraction.fromString(raw);
+}
+
+function parseKeyMarks(text: string | null, annotations: Record<string, unknown> | null): KeyMark[] {
+  const result = new Map<string, KeyMark>();
+  const add = (measure: number, offset: Fraction | null, fifths: number): void => {
+    if (!Number.isSafeInteger(measure) || measure < 0 || !offset
+      || !Number.isInteger(fifths) || fifths < -7 || fifths > 7) return;
+    result.set(`${measure}@${offset}`, new KeyMark(measure, offset, fifths));
+  };
+  // Files written during the transition may carry both fields. KeyChanges is
+  // authoritative at a shared position; keep distinct legacy-only changes.
+  for (const item of Array.isArray(annotations?.keyMarks) ? annotations.keyMarks : []) {
+    if (item && typeof item === "object") add(Number(item.measure), parseKeyOffset(item.offset), Number(item.fifths));
+  }
   for (const token of text?.split(";") ?? []) {
     const match = /^(\d+)(?:@([^=]+))?\s*=\s*([^;]+)$/.exec(token.trim());
     if (!match) continue;
     const measure = parseInt(match[1], 10) - 1;
-    const offset = match[2] ? Fraction.fromString(match[2].trim()) : new Fraction(0);
+    const offset = parseKeyOffset(match[2]?.trim() ?? "0");
     const raw = match[3].trim();
     const numeric = /^-?\d+$/.test(raw) ? parseInt(raw, 10) : null;
     const fifths = numeric ?? MusicCommon.keyNameToFifth(raw);
-    if (measure < 0 || !Number.isFinite(offset.toFloat()) || offset.compareTo(new Fraction(0)) < 0
-      || fifths < -7 || fifths > 7) continue;
-    result.push(new KeyMark(measure, offset, fifths));
+    add(measure, offset, fifths);
   }
-  return result;
-}
-
-function parseKeyChanges(text: string | null): Map<number, number> {
-  const result = new Map<number, number>();
-  // Legacy part construction only understands measure-boundary keys.  Never
-  // apply a mid-measure mark to the beginning of its measure.
-  for (const mark of parseKeyMarks(text)) {
-    if (mark.offset.equals(new Fraction(0))) result.set(mark.measure, mark.fifths);
-  }
-  return result;
+  return [...result.values()].sort((a, b) => a.measure - b.measure || a.offset.compareTo(b.offset));
 }
 
 function applyTitleAnnotations(
   score: Score,
   tempoText: string | null,
   arpeggioText: string | null,
-  annotationsText: string | null = null,
-  keyChangesText: string | null = null,
+  value: Record<string, unknown> | null,
 ): void {
-  score.keyMarks.push(...parseKeyMarks(keyChangesText));
   for (const token of tempoText?.split(";") ?? []) {
     const match = /^(\d+)@([^=]+)=(accel|rit|tempo)(?::(\d+(?:\.\d+)?))?$/.exec(token.trim());
     if (!match) continue;
@@ -433,11 +439,7 @@ function applyTitleAnnotations(
 
   // New annotations are deliberately JSON so unknown future fields can be
   // ignored without making an otherwise valid JPW file unloadable.
-  if (!annotationsText) return;
-  let payload: unknown;
-  try { payload = JSON.parse(annotationsText); } catch { return; }
-  if (!payload || typeof payload !== "object") return;
-  const value = payload as Record<string, unknown>;
+  if (!value) return;
   applyExplicitNoteTies(score, value.noteTies);
   const number = (v: unknown): number | null => {
     const n = Number(v);
@@ -450,16 +452,24 @@ function applyTitleAnnotations(
       return Number.isFinite(f.toFloat()) ? f : null;
     } catch { return null; }
   };
-  const keyMarks = Array.isArray(value.keyMarks) ? value.keyMarks : [];
-  for (const raw of keyMarks) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Record<string, unknown>;
-    const measure = number(item.measure);
+  // Musical membership is defined by the written bracket. Optional input
+  // properties preserve voice ownership and the binary grid used on removal.
+  for (const item of Array.isArray(value.tupletInputs) ? value.tupletInputs : []) {
+    if (!item || !Number.isInteger(item.part) || !Number.isInteger(item.measure)) continue;
+    const measure = score.parts[item.part]?.measures[item.measure];
     const offset = fraction(item.offset);
-    const fifths = number(item.fifths);
-    if (measure === null || offset === null || fifths === null
-      || measure < 0 || fifths < -7 || fifths > 7) continue;
-    score.keyMarks.push(new KeyMark(Math.round(measure), offset, Math.round(fifths)));
+    const start = measure?.entries.find((entry): entry is Chord =>
+      entry instanceof Chord && offset !== null && entry.position.equals(offset));
+    const group = start?.notes.find(note => note.tupletBegin)?.tuplet;
+    if (!group || group.ratioNumerator !== item.count) continue;
+    if (item.scope === "voice") {
+      group.scope = "voice";
+      group.partIndex = item.part;
+      if (Number.isInteger(item.voice) && item.voice > 0) group.voiceIndex = item.voice;
+    }
+    const unit = fraction(item.writtenUnit), restore = fraction(item.restoreUnit);
+    if (unit && unit.compareTo(new Fraction(0)) > 0) group.writtenUnit = unit;
+    if (restore && restore.compareTo(new Fraction(0)) > 0) group.binaryRestoreUnit = restore;
   }
   const marks = Array.isArray(value.textMarks) ? value.textMarks : [];
   for (const raw of marks) {
@@ -578,7 +588,9 @@ export function fromJpw(f: JpwFile): Score | null {
   ts.beats = parseInt(tmArr[0], 10);
   const kk = new Key();
   kk.fifths = MusicCommon.keyNameToFifth(key);
-  const keyChanges = parseKeyChanges(title?.keyChanges ?? null);
+  const annotations = parseAnnotations(title?.annotations ?? null);
+  const keyChanges = parseKeyMarks(title?.keyChanges ?? null, annotations);
+  res.keyMarks = keyChanges;
   const voices = f.getVoices();
   if (voices.length === 0) return null;
   const ensembleVoices = voices.filter((voice) => voice.instrumentName !== null && voice.voiceIndex !== null);
@@ -603,7 +615,7 @@ export function fromJpw(f: JpwFile): Score | null {
     );
     for (const voice of ordered) res.parts.push(makePart(voice, kk, ts, keyChanges));
     res.ensemble = true;
-    applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, title?.annotations ?? null, title?.keyChanges ?? null);
+    applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, annotations);
     const primary = res.parts[0];
     const lrc = f.getLyric();
     let pass = 0;
@@ -613,7 +625,7 @@ export function fromJpw(f: JpwFile): Score | null {
     }
     normalizeOpeningPickup(res);
     normalizeScoreRhythmicSpelling(res);
-    applyNoteTimingEdits(res, parseJpwNoteTimingEdits(title?.noteTimingEdits), "jpw");
+    applyJpwTiming(res, title?.noteTimingEdits);
     processRepeat(res, primary, pass, f.getSection(RepeatSection));
     return res;
   }
@@ -633,7 +645,7 @@ export function fromJpw(f: JpwFile): Score | null {
       res.parts.push(part);
     }
     res.ensemble = true;
-    applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, title?.annotations ?? null, title?.keyChanges ?? null);
+    applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, annotations);
     const primary = res.parts[0];
     const lrc = f.getLyric();
     let pass = 0;
@@ -643,7 +655,7 @@ export function fromJpw(f: JpwFile): Score | null {
     }
     normalizeOpeningPickup(res);
     normalizeScoreRhythmicSpelling(res);
-    applyNoteTimingEdits(res, parseJpwNoteTimingEdits(title?.noteTimingEdits), "jpw");
+    applyJpwTiming(res, title?.noteTimingEdits);
     processRepeat(res, primary, pass, f.getSection(RepeatSection));
     return res;
   }
@@ -671,12 +683,24 @@ export function fromJpw(f: JpwFile): Score | null {
     res.piano = true;
     if (!res.instrumentName.trim()) res.instrumentName = "钢琴";
   }
-  applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, title?.annotations ?? null, title?.keyChanges ?? null);
+  applyTitleAnnotations(res, title?.tempoMarks ?? null, title?.arpeggios ?? null, annotations);
   normalizeOpeningPickup(res);
   normalizeScoreRhythmicSpelling(res);
-  applyNoteTimingEdits(res, parseJpwNoteTimingEdits(title?.noteTimingEdits), "jpw");
+  applyJpwTiming(res, title?.noteTimingEdits);
   processRepeat(res, part, pass, f.getSection(RepeatSection));
   return res;
+}
+
+/** Keep sounding pitches when an overlay moves attacks across a key change,
+ * then show their numbered spelling at the performed positions. */
+function applyJpwTiming(score: Score, field: string | null | undefined): void {
+  const edits = parseJpwNoteTimingEdits(field);
+  applyNoteTimingEdits(score, edits, "jpw");
+  if (!score.keyMarks.length || !edits.some(edit => edit.move !== "0")) return;
+  const keys = keyMarksByMeasure(score.keyMarks);
+  for (const part of score.parts) {
+    for (const measure of part.measures) measure.initPitches(keys.get(measure.index));
+  }
 }
 
 function processRepeat(
@@ -686,6 +710,10 @@ function processRepeat(
   rep: RepeatSection | null,
 ): void {
   if (rep === null) {
+    if (part.measures.some(measure => measure.repeatBackward)) {
+      res.parseRepeatInf();
+      return;
+    }
     const end = res.piano || res.ensemble
       ? Math.max(...res.parts.map((p) => p.measures.length))
       : part.measures.length;
@@ -701,6 +729,7 @@ function processRepeat(
     const ss = rep.data.join("\n");
     const spec = new RepeatSpec(ss);
     res.doRepeat(spec);
+    res.playData.hasRepeat = true;
   }
 }
 

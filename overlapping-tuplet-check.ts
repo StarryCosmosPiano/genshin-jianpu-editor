@@ -58,12 +58,14 @@ const userSource = `键盘谱\n4/4拍：\n点=16分音符\n(V${z}D${z}G).${z}A.$
     assert.deepEqual(snapshot(score), expected, `user fixture drift after save ${cycle}`);
   }
   const validText = save(score);
-  const overfullText = validText.replace(/\](?=\/)/, "].");
-  assert.notEqual(overfullText, validText, "missing shared bracket for diagnostic negative case");
+  const row = validText.split(/\r?\n/).find(line => !line.startsWith("//") && /\/\s*$/.test(line))!;
+  const overfullText = validText.replace(row, row.replace("/", "./"));
+  assert.notEqual(overfullText, validText, "add one explicitly timed sixteenth at the end of beat one");
   const overfull = parseSlashScore(overfullText,
     defaultSlashScoreOptions("keyboard", analyzeSlashScore(overfullText)));
-  assert(overfull.summary.diagnostics.some((item) => item.severity === "error"),
-    `extra duration after metadata-backed shared bracket was accepted:\n${overfullText}`);
+  assert(overfull.summary.diagnostics.some((item) => item.severity === "error"
+    && item.beatLocations.some(beat => beat.measureIndex === 0 && beat.beatIndex === 0)),
+    `extra duration in metadata-backed first beat was accepted:\n${overfullText}`);
   for (const [offset, pitch, number] of [
     [new Fraction(1, 3), 62, "2"],
     [new Fraction(5, 12), 64, "3"],

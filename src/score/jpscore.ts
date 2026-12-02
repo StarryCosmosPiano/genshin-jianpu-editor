@@ -1,6 +1,7 @@
 // Score -> .jpwabc text, ported from mp/score/jpw.kt (JpScore.fromMusicXml).
 
 import {
+  AccidentalStat,
   BarlineEntry,
   BarStyle,
   Chord,
@@ -9,11 +10,16 @@ import {
   LineBreak,
   Measure,
   Key,
+  KeyMark,
+  keyMarksByMeasure,
+  Note,
   normalizeOpeningPickup,
   Part,
   Score,
+  standardTupletDenominator,
 } from "./score";
 import { Fraction } from "../common/fraction";
+import { spellPitch } from "./musicxml-export";
 import { chordArpeggioPitchGroups } from "./arpeggio";
 import { computePhraseBreaks, type PhraseBreaks } from "./phrase";
 import { noteTieAnnotations, partNeedsExplicitNoteTies, serializeJpwNoteTimingEdits } from "./note-timing";
@@ -46,6 +52,15 @@ function annotationPayload(scr: Score): Record<string, unknown> {
   return {
     ornaments,
     noteTies: noteTieAnnotations(scr),
+    tupletInputs: scr.parts.flatMap((part, partIndex) => part.measures.flatMap(measure =>
+      measure.entries.flatMap(entry => {
+        if (!(entry instanceof Chord)) return [];
+        const group = entry.notes.find(note => note.tupletBegin)?.tuplet;
+        if (!group || (group.scope !== "voice" && !group.binaryRestoreUnit)) return [];
+        return [{ part: partIndex, measure: measure.index, offset: entry.position.toString(),
+          count: group.ratioNumerator, scope: group.scope, voice: group.voiceIndex,
+          writtenUnit: group.writtenUnit?.toString(), restoreUnit: group.binaryRestoreUnit?.toString() }];
+      }))),
     arpeggioGroups: scr.parts.flatMap((part, partIndex) => part.measures.flatMap(measure =>
       measure.entries.flatMap(entry => {
         if (!(entry instanceof Chord) || !entry.arpeggio) return [];
@@ -92,16 +107,29 @@ function serializationPosition(entry: Entry): import("../common/fraction").Fract
  * synthetic tie segments. JPW text keeps the original notation plus the
  * overlay metadata, so serialize those source chords at their pre-edit slots.
  */
-function serializationEntries(part: Part, measure: Measure): Entry[] {
+function writtenEntriesForScore(score: Score): Map<Measure, Entry[]> {
+  const result = new Map<Measure, Entry[]>();
+  for (const part of score.parts) {
+    const restored = new Map<number, Entry[]>();
+    for (const measure of part.measures) for (const entry of measure.entries) {
+      if (!(entry instanceof Chord) || entry.generatedTimingContinuation || !entry.timingOriginal) continue;
+      const index = entry.timingOriginal.measureIndex;
+      const entries = restored.get(index) ?? [];
+      entries.push(entry);
+      restored.set(index, entries);
+    }
+    for (const measure of part.measures) {
+      result.set(measure, serializationEntries(measure, restored.get(measure.index) ?? []));
+    }
+  }
+  return result;
+}
+
+function serializationEntries(measure: Measure, restored: readonly Entry[]): Entry[] {
   const ordinary = measure.entries.filter((entry) =>
     !(entry instanceof Chord
       && ((entry.generatedTimingContinuation && !entry.persistGeneratedContinuation)
         || entry.timingOriginal !== null)));
-  const restored = part.measures.flatMap((candidate) =>
-    candidate.entries.filter((entry): entry is Chord =>
-      entry instanceof Chord
-      && !entry.generatedTimingContinuation
-      && entry.timingOriginal?.measureIndex === measure.index));
   return [...ordinary, ...restored]
     .map((entry, order) => ({ entry, order }))
     .sort((left, right) => {
@@ -241,12 +269,12 @@ class LyricProcessor {
     }
   }
 
-  process(): void {
+  process(entries: ReadonlyMap<Measure, Entry[]>): void {
     let chordIdx = 0;
     for (const m of this.part.measures) {
       this.mid++;
       this.nid = 0;
-      for (const ch of serializationEntries(this.part, m)) {
+      for (const ch of entries.get(m)!) {
         if (ch instanceof LineBreak) { this.mid++; this.nid = 0; continue; }
         if (!(ch instanceof Chord)) continue;
         this.nid++;
@@ -263,6 +291,8 @@ class JpScore {
   lines: string[] = [];
   // 点选定位用的行内相对记录（最后 computeMeta 换算成绝对偏移）。
   private noteRecs: Rec[] = []; // 按 Chord 序
+  private writtenEntries = new Map<Measure, Entry[]>();
+  private timingKeys: Map<number, KeyMark[]> | null = null;
   private titleRec: Rec | null = null;
   private authorRecs: Array<{ text: string; rec: Rec }> = [];
   private _proc: LyricProcessor | null = null; // 保留 LyricProcessor 以便取歌词逐音节记录
@@ -272,6 +302,9 @@ class JpScore {
 
   fromMusicXml(scr: Score): void {
     normalizeOpeningPickup(scr);
+    this.writtenEntries = writtenEntriesForScore(scr);
+    this.timingKeys = scr.keyMarks.length && scr.noteTimingEdits.some(edit => edit.move !== "0")
+      ? keyMarksByMeasure(scr.keyMarks) : null;
     this.lines.push("// ************** JPW-ABC File Ver 1.0 (for JP-Word v5.50m) **************");
     this.makeMetaData(scr);
     this._breaks = this.phrase ? computePhraseBreaks(scr.parts[0]) : null;
@@ -378,7 +411,7 @@ class JpScore {
     const arpeggios: string[] = [];
     scr.parts.forEach((part, partIndex) => {
       for (const measure of part.measures) {
-        for (const entry of serializationEntries(part, measure)) {
+        for (const entry of this.writtenEntries.get(measure)!) {
           if (!(entry instanceof Chord) || !entry.arpeggio) continue;
           arpeggios.push(
             `${partIndex + 1}:${measure.index + 1}@${serializationPosition(entry).toString()}`,
@@ -411,7 +444,7 @@ class JpScore {
 
   private makeWordData(part: Part): void {
     const proc = new LyricProcessor(part, this._breaks?.midBreaks ?? null);
-    proc.process();
+    proc.process(this.writtenEntries);
     this.lines.push(".Words");
     proc.lines(this.lines);
     this._proc = proc; // computeMeta 用其 syllRecords / segLineIndex
@@ -437,19 +470,53 @@ class JpScore {
     return str;
   }
 
-  private chordVoice(ch: Chord): string {
+  private chordVoice(ch: Chord, writtenKey: AccidentalStat | null): string {
     // The Score model keeps chord tones from top to bottom so notes[0]
     // remains the melodic/top note used by layout, lyrics and tie geometry.
     // JPW bracket syntax, however, is conventionally written bottom to top
     // (`[135]`). Sort only the serialized view instead of mutating the model:
     // mutating it makes a continuation chord change vertical geometry when a
     // duration is respelled across a beat or barline.
+    const pitchText = (note: Note): string => {
+      if (!writtenKey || note.rest) return this.pitchVoice(note);
+      // Timing overlays serialize each chord back at its original source
+      // position. That position can have a different key from the attack.
+      const written = new Note(ch);
+      written.pitch = note.pitch;
+      written.jpAlter = note.jpAlter;
+      Object.assign(written, spellPitch(note, writtenKey.fifths));
+      written.init(writtenKey.fifths, writtenKey);
+      return this.pitchVoice(written);
+    };
+    const grace = ch.graceNotes.map(pitchText).join("");
     const pitches = [...ch.notes]
       .sort((left, right) => left.pitch - right.pitch)
-      .map((nt) => this.pitchVoice(nt));
+      .map(pitchText);
     let str = pitches.length > 1 ? `[${pitches.join("")}]` : pitches[0];
     if (ch.graceNotes.length > 0) {
-      str = `{${ch.graceNotes.map((note) => this.pitchVoice(note)).join("")}}${str}`;
+      str = `{${grace}}${str}`;
+    }
+    // A clipped final rest from TXT can retain the longer source cell's
+    // printed value. Its real duration defines the bar clock on reopening.
+    if (ch.rest && !ch.timingOriginal && ch.duration) {
+      const group = ch.notes.find(note => note.tuplet)?.tuplet;
+      const actualWritten = group ? group.writtenMemberDuration(ch.duration) : ch.duration;
+      const printed = new Fraction(ch.beats, 2 ** ch.beams).times(ch.dot === 1 ? new Fraction(3, 2) : new Fraction(1));
+      if (!printed.equals(actualWritten) && actualWritten.numerator > 0
+        && Number.isInteger(Math.log2(actualWritten.denominator))) {
+        let remaining = actualWritten;
+        const pieces: string[] = [];
+        while (remaining.numerator > 0) {
+          const power = Math.floor(Math.log2(remaining.toFloat()));
+          const unit = power < 0 ? new Fraction(1, 2 ** -power) : new Fraction(2 ** power);
+          const dotted = unit.timesInt(3).divInt(2);
+          const useDot = dotted.compareTo(remaining) <= 0;
+          const suffix = power < 0 ? "_".repeat(-power) : "-".repeat(unit.numerator - 1);
+          pieces.push((pieces.length === 0 ? str : "0") + (useDot ? "." : "") + suffix);
+          remaining = remaining.minus(useDot ? dotted : unit);
+        }
+        return pieces.join(" ");
+      }
     }
     const dot = ch.timingOriginal?.dot ?? ch.dot;
     const beats = ch.timingOriginal?.beats ?? ch.beats;
@@ -513,6 +580,14 @@ class JpScore {
       const doBreak = mid > 0 && (breaks ? breaks.measureBreaks.has(mid) : m.newSystem);
       // l 为空说明上一乐句刚在小节内(midBreak)断过，别再补一次空行。
       if (doBreak && l.length > 0) pushBreak(m.newPage);
+      const entries = this.writtenEntries.get(m)!;
+      const keys = this.timingKeys?.get(mid) ?? [];
+      const writtenKey = this.timingKeys ? new AccidentalStat(m.key.fifths) : null;
+      let keyIndex = 0;
+      const empty = !entries.some(entry => entry instanceof Chord);
+      // Delimit adjacent silent measures with whitespace; "||" is a single
+      // double barline in JPW. The empty measure has no note token of its own.
+      if (empty && l.length && !/\s$/.test(l)) l += " ";
       if (mid > 0 && m.timeChange) l += `${m.time.beats}/${m.time.beatType} `;
       if (m.repeatForward) {
         l += "|:";
@@ -524,7 +599,6 @@ class JpScore {
         }
       }
       let hasBarline = false;
-      const entries = serializationEntries(part, m);
       entries.forEach((ch, idx) => {
         if (ch instanceof LineBreak) {
           if (!hasBarline && idx === entries.length - 1) {
@@ -538,14 +612,24 @@ class JpScore {
           const nt = ch.notes[0];
           if (!explicitNoteTies && (ch.timingOriginal?.tieStart ?? nt.tieStart)) l += "(";
           if (ch.slurStart) l += "(";
-          if (nt.tupletBegin) l += "{(3}";
+          const groupStart = ch.notes.find(note => note.tupletBegin);
+          if (groupStart) {
+            const count = groupStart.tuplet?.ratioNumerator ?? 3;
+            if (count > 9 || (groupStart.tuplet && groupStart.tuplet.ratioDenominator !== standardTupletDenominator(count))) {
+              throw new Error("JPW_TUPLET_RATIO_UNSUPPORTED");
+            }
+            l += `{(${count}}`;
+          }
           l += this.makeNotations(ch);
           // 记录本音符 token 区间（仅 chordVoice 段：数字+修饰，不含前后括号/记号/空格）。
           const colStart = l.length;
-          l += this.chordVoice(ch);
+          while (writtenKey && keyIndex < keys.length && keys[keyIndex].offset.compareTo(serializationPosition(ch)) <= 0) {
+            writtenKey.reset(keys[keyIndex++].fifths);
+          }
+          l += this.chordVoice(ch, writtenKey);
           this.noteRecs.push({ line: this.lines.length, colStart, colEnd: l.length });
           if (!explicitNoteTies && (ch.timingOriginal?.tieEnd ?? nt.tieEnd)) l += ")";
-          if (nt.tupletEnd) l += ")";
+          if (ch.notes.some(note => note.tupletEnd)) l += ")";
           if (ch.slurEnd) l += ")";
           l += " ";
           // 乐句尾（弱起谱漏进本小节的休止/长音）处行内换行，不加小节线。
@@ -554,11 +638,7 @@ class JpScore {
           if (!ch.position.equals(0)) {
             const bl = this.makeBarline(m);
             const next = part.measures[mid + 1];
-            if (next?.repeatForward) {
-              /* leading repeat handles its own barline */
-            } else if (m.barline !== BarStyle.NONE) {
-              l += bl;
-            }
+            if (!(bl === "|" && next?.repeatForward && !empty)) l += bl;
             hasBarline = true;
           }
         }
@@ -566,12 +646,13 @@ class JpScore {
       if (!hasBarline) {
         const bl = this.makeBarline(m);
         const next = part.measures[mid + 1];
-        if (bl === "|" && next?.repeatForward) {
+        if (bl === "|" && next?.repeatForward && !empty) {
           /* skip */
         } else {
           l += bl;
         }
       }
+      if (empty && l.length) l += " ";
     });
     if (l.trim().length > 0) {
       l += "$(true,0,0,true)";
@@ -588,7 +669,9 @@ class JpScore {
 /** MusicXML-derived Score -> .jpwabc text.
  *  opts.phrase=true 时按乐句分析重新断行（覆盖源自带换行）；默认保留原始排版。 */
 export function scoreToJpwabc(score: Score, opts?: { phrase?: boolean }): string {
-  return scoreToJpwabcWithMeta(score, opts).text;
+  const jp = new JpScore(opts?.phrase ?? false);
+  jp.fromMusicXml(score);
+  return jp.code;
 }
 
 /** 同 scoreToJpwabc，但额外产出「识别对象 → 代码区间」映射（OMR 识别模式点选定位用）。 */
