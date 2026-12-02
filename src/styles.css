@@ -1732,9 +1732,10 @@ textarea:focus-visible, summary:focus-visible, a:focus-visible {
 #code-workspace-header:has(.code-workspace-tabs) { flex-wrap: wrap; }
 #code-workspace-header:has(.code-workspace-tabs) .code-workspace-hint { display: none; }
 #code-workspace .layout-preview-pane {
-  display: flex;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   flex: 1 1 auto;
-  flex-direction: column;
   align-items: stretch;
   align-self: stretch;
   justify-content: flex-start;
@@ -1750,7 +1751,7 @@ textarea:focus-visible, summary:focus-visible, a:focus-visible {
   border-radius: 0;
   background: #fff;
 }
-#code-workspace .layout-preview-pane > svg { width: 100%; height: auto; max-height: none; flex: 0 0 auto; }
+#code-workspace .layout-preview-pane > svg { align-self: start; width: 100%; height: auto; max-height: 100%; }
 #body.mixed:has(#layout-preview-pane) #code-workspace { display: flex; }
 #body #code-pane-toggle {
   flex: 0 0 14px;

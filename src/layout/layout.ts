@@ -4859,6 +4859,7 @@ export class Layout {
     this.pages.forEach((pg, idx) => {
       pg.x += this.options.marginLeft;
       const tf = new TextFrame();
+      tf.classes.add("publication-footer");
       tf.font = this.options.lrcFont.scaled(0.8);
       tf.text = title.split("\n")[0];
       tf.color = this.options.color;
@@ -4866,6 +4867,7 @@ export class Layout {
       tf.y = height - this.options.marginBottom * 0.5 - pg.y;
       tf.update();
       const tf1 = new TextFrame();
+      tf1.classes.add("publication-footer");
       tf1.text = `${idx + 1}/${this.pages.length}`;
       tf1.color = this.options.color;
       tf1.y = tf.y;

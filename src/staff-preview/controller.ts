@@ -169,6 +169,7 @@ export function wireStaffPreview(app: App): void {
       page.svg.style.transform = `scale(${zoom})`;
       wraps[index].append(page.svg);
       mounted.set(index, page);
+      let releasedPointer: PointerEvent | null = null;
       const pointAt = (event: MouseEvent): ReturnType<typeof staffInputAtPoint> => {
         const matrix = page.svg.getScreenCTM(); if (!matrix) return null;
         const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
@@ -204,6 +205,7 @@ export function wireStaffPreview(app: App): void {
         if (drag.armed && drag.moved) { event.preventDefault(); drawMarquee(); }
       });
       page.svg.addEventListener("pointerup", event => {
+        if (event.button === 0 && event.isPrimary) releasedPointer = event;
         const drag = marquee; if (!drag || drag.pointer !== event.pointerId) return;
         drag.endX = event.clientX; drag.endY = event.clientY; cancelMarquee();
         if (!drag.armed || !drag.moved) { if (!drag.additive) app.clearStaffSelection(); return; }
@@ -226,15 +228,21 @@ export function wireStaffPreview(app: App): void {
       });
       page.svg.addEventListener("pointerleave", () => clearInputOverlays("hover"));
       page.svg.addEventListener("click", event => {
+        // Some browsers truncate click coordinates to whole CSS pixels. At fit-to-width
+        // zoom that can move a notehead click to the next pitch or subdivision.
+        const pointer = releasedPointer && event.detail > 0
+          && Math.floor(releasedPointer.clientX) === event.clientX
+          && Math.floor(releasedPointer.clientY) === event.clientY ? releasedPointer : event;
+        releasedPointer = null;
         if (suppressClick) { suppressClick = false; event.preventDefault(); event.stopImmediatePropagation(); return; }
         if (app.interactionMode === "view") { event.stopImmediatePropagation(); return; }
         const header = event.target instanceof Element ? event.target.closest<SVGElement>("[data-staff-header]") : null;
         if (header && current) { event.preventDefault(); event.stopPropagation(); activate("staff"); if (app.inputModeEnabled) app.editStaffHeader(header.dataset.staffHeader as StaffHeaderField); return; }
         if (!current || !app.isStaffPreviewCurrent() || !app.getStaffEditorState().inputEnabled) return;
-        const hit = pointAt(event); if (!hit) return;
+        const hit = pointAt(pointer); if (!hit) return;
         event.preventDefault(); event.stopImmediatePropagation(); activate("staff"); pane.focus({ preventScroll: true });
         const matrix = page.svg.getScreenCTM();
-        const point = matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : null;
+        const point = matrix ? new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(matrix.inverse()) : null;
         const ruler = point && Math.abs(point.y - hit.span.rulerY) <= hit.span.lineSpacing * 0.85;
         if (ruler) {
           const cursor = app.getStaffEditorState().cursor;

@@ -60,6 +60,41 @@ try {
     "switching to sample recreated CodeMirror");
   assert.equal(await page.locator('#layout-preview-pane svg[data-preview-source="actual-layout"]').count(), 1,
     "sample is not using the score layout renderer");
+  const checkSample = async locator => {
+    const visible = await locator.evaluate(svg => {
+      const view = svg.viewBox.baseVal;
+      const box = svg.getBBox();
+      return svg.querySelectorAll(".piano-system").length === 2 && !svg.querySelector(".publication-footer")
+        && box.width > 0 && box.height > 0 && box.x >= view.x && box.y >= view.y
+        && box.x + box.width <= view.x + view.width && box.y + box.height + 1 <= view.y + view.height;
+    });
+    assert.ok(visible, "The sample must include both piano systems and leave room below the final ruler");
+  };
+  const inlineSample = page.locator("#layout-preview-pane > svg");
+  await checkSample(inlineSample);
+  const largeTypeSample = await page.evaluateHandle(() => {
+    const app = window.__app;
+    const svg = app.renderEngravingStylePreview({ ...app.engravingStyle, contentScale: 2,
+      notationScale: 1.5, numberScale: 2.4, pianoHandGap: 4 });
+    svg.style.cssText = "position:fixed;left:-10000px;width:600px";
+    document.body.append(svg);
+    return svg;
+  });
+  try { await checkSample(largeTypeSample); }
+  finally { await largeTypeSample.evaluate(svg => svg.remove()); await largeTypeSample.dispose(); }
+  const previousPaneWidth = await page.evaluate(() => window.__app.codePaneWidth);
+  await page.setViewportSize({ width: 1280, height: 550 });
+  await page.evaluate(() => window.__app.setCodePaneWidth(600));
+  const fitsPane = await inlineSample.evaluate(svg => {
+    const pane = svg.parentElement.getBoundingClientRect(), sheet = svg.getBoundingClientRect();
+    return sheet.top >= pane.top && sheet.bottom <= pane.bottom + 1 && sheet.right <= pane.right + 1;
+  });
+  assert.ok(fitsPane, "The whole inline sample must fit even in a short, wide pane");
+  await page.locator(".engraving-preview-expand").click();
+  await checkSample(page.locator(".engraving-preview-large-svg"));
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1500, height: 950 });
+  await page.evaluate(width => window.__app.setCodePaneWidth(width), previousPaneWidth);
   await page.getByRole("tab", { name: "文本谱" }).click();
   assert.equal(await page.locator("#code-pane").isVisible(), true, "text tab did not restore source");
   assert.equal(await page.evaluate(() => window.__app.getText() === window.__originalSource

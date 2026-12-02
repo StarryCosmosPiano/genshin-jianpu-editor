@@ -73,6 +73,7 @@ import {
   type RhythmGuideDivision,
 } from "../layout/style";
 import { Point } from "../common/geom";
+import { detachedSvgBounds } from "../common/measure";
 import { approximateFraction, Fraction } from "../common/fraction";
 import { inputEntryFromNote, sourceAtActiveEnd } from "./input-entry";
 import { keyboardNoteForKey } from "./keyboard-note";
@@ -1414,11 +1415,7 @@ export class App {
     }
   }
 
-  /**
-   * Render the current score through the production layout path for the
-   * engraving dialog. A fixed two-system feature score keeps every formatting
-   * control visible even when the open document does not contain that symbol.
-   */
+  /** Render a fixed two-system score so the engraving dialog can show every sample symbol. */
   renderEngravingStylePreview(style: Partial<EngravingStyle>): SVGSVGElement | null {
     const previewFile = JpwFile.fromString(ENGRAVING_STYLE_PREVIEW_JPW);
     if (!previewFile) return null;
@@ -1443,27 +1440,27 @@ export class App {
     }
     if (previewPainter.pageCount === 0) return null;
 
-    const page = previewPainter.layout.pages[0];
-    const systems: Array<{ item: PageItem; y: number }> = [];
-    const walk = (item: PageItem): void => {
-      if (item.classes.has("rhythmic-system") || item.classes.has("piano-system") || item.classes.has("ensemble-system")) {
-        systems.push({ item, y: item.pos(page).y });
-      }
-      for (const child of item.children) walk(child);
-    };
-    walk(page);
-    systems.sort((left, right) => left.y - right.y);
-
-    const finalVisibleSystem = systems[Math.min(1, systems.length - 1)];
-    const notationBottom = finalVisibleSystem
-      ? finalVisibleSystem.y + finalVisibleSystem.item.height + previewPainter.layout.options.numberSize * 1.3
-      : previewPageHeight * 0.42;
-    const cropHeight = Math.min(
-      previewPageHeight,
-      Math.max(fontSize * 8, notationBottom),
-    );
-    const svg = previewPainter.renderPage(0);
-    svg.setAttribute("viewBox", `0 0 ${pageW} ${cropHeight}`);
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    const padding = Math.max(3, previewPainter.layout.options.numberSize);
+    let left = 0, right = pageW, top = 0, bottom = 0;
+    for (let index = 0; index < previewPainter.pageCount; index++) {
+      const sheet = previewPainter.renderDetachedPage(index);
+      sheet.querySelectorAll(".publication-footer").forEach(footer => footer.remove());
+      const ink = detachedSvgBounds(sheet);
+      if (!ink.height) continue;
+      // At large type sizes the two sample systems can land on separate pages.
+      const shift = svg.childElementCount ? bottom + padding * 2 - ink.y : 0;
+      const content = document.createElementNS(ns, "g");
+      if (shift) content.setAttribute("transform", `translate(0 ${shift})`);
+      content.append(...Array.from(sheet.children));
+      svg.append(content);
+      left = Math.min(left, ink.x - padding);
+      right = Math.max(right, ink.x + ink.width + padding);
+      top = Math.min(top, ink.y + shift - padding);
+      bottom = ink.y + ink.height + shift;
+    }
+    svg.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom + padding - top}`);
     svg.setAttribute("preserveAspectRatio", "xMidYMin meet");
     svg.dataset.actualLayoutPreview = "true";
     return svg;

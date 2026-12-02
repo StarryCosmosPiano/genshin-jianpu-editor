@@ -23,9 +23,17 @@ const browser = await chromium.launch({ channel: "msedge", headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 900, height: 1200 } });
   await page.goto(url);
-  await page.waitForFunction(() => typeof window.__staffPreviewTest === "function");
+  await page.waitForFunction(() => typeof window.__staffPreviewTest === "function" && window.__app?.getScoreEditorState().ready);
   const report = await page.evaluate(async () => {
     const { Score, Part, Measure, Chord, Note, Fraction, createStaffNoteRegistry, prepareStaffPreview, buildStaffModel } = await window.__staffPreviewTest();
+    // The bundled piano example opens with sixteenths over sustained bass notes.
+    const piano = await prepareStaffPreview(window.__app.getStaffPreviewSnapshot());
+    const pianoPage = piano.renderPage(0);
+    const opening = pianoPage.inputSpans.filter(span => span.measureIndex === 0);
+    const staffSpace = opening[0].lineSpacing;
+    const handGapInSpaces = (opening[1].bottomLineY - opening[0].bottomLineY) / staffSpace - 4;
+    const openingBars = piano.layouts.slice(0, 2).map(system => system.measures.length);
+    piano.dispose();
     const score = new Score(); score.title = "延音线排版检查"; score.instrumentName = "超长中文小提琴第一声部";
     score.parts = [new Part()];
     for (let m = 0; m < 4; m++) {
@@ -182,7 +190,7 @@ try {
       compactFirstPageBars: compact.layouts.filter(layout => layout.page === 0).reduce((sum, layout) => sum + layout.measures.length, 0),
       compactFirstPageSystems: compact.layouts.filter(layout => layout.page === 0).length };
     return { pages: doc.pageCount, modelTies: model.ties.length, modelSlurs: model.slurs.length,
-      arcs, inkCount: inks.length, tapered, prose, systems: systems.length, density,
+      arcs, inkCount: inks.length, tapered, prose, systems: systems.length, density, openingBars, handGapInSpaces,
       collisions, hardwareCollisions, proseCollisions,
       badEndpoints, outOfPageArcs,
       instrumentBounds, firstStaveLeft, beamCount, continuationVisible, adjacentClearance,
@@ -219,6 +227,10 @@ try {
   assert(report.continuationVisible, "transparent continuation lost its visible tied note");
   assert(report.density.compactFirstSystemBars > report.density.normalFirstSystemBars,
     "smaller notation did not reflow more measures into each system");
+  assert.equal(report.density.compactFirstSystemBars, 4, "Ordinary eighth-note bars should fit four to an A4 system");
+  assert.deepEqual(report.openingBars, [3, 3], "The piano opening should follow its three-bar phrases");
+  assert(report.handGapInSpaces >= 3 && report.handGapInSpaces <= 8,
+    `Unexpected gap between the opening treble and bass staves: ${report.handGapInSpaces} spaces`);
   assert(report.density.compactFirstPageBars > report.density.normalFirstPageBars,
     "smaller notation did not fit more music on an A4 page");
   if (process.env.STAFF_DENSITY_SCREENSHOT) {

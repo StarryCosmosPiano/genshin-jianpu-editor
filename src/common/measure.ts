@@ -36,6 +36,12 @@ export interface TextMetrics {
   bbox: Rect;
 }
 
+/** Measure a detached preview in its own SVG coordinates, including child transforms. */
+export function detachedSvgBounds(svg: SVGSVGElement): Pick<DOMRect, "x" | "y" | "width" | "height"> {
+  ensureMeasureSvg().appendChild(svg);
+  try { return svg.getBBox(); } finally { svg.remove(); }
+}
+
 // Cache measurements keyed by (text, family, size, weight). Layout measures the
 // same glyphs/sizes thousands of times; caching avoids repeated reflows.
 const textCache = new Map<string, TextMetrics>();
