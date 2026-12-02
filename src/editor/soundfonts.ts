@@ -1,5 +1,6 @@
 import { SoundFont2 } from "soundfont2";
-import { browserLite } from "../common/edition";
+import { browserCmd, browserLite } from "../common/edition";
+import { asset } from "../common/asset";
 import { isTauriRuntime } from "./fileio";
 
 const SOUNDFONT_DIR = "soundfonts";
@@ -32,6 +33,7 @@ interface SoundfontBytes {
 }
 
 function bundledEntries(): { fileName: string; url: string }[] {
+  if (browserCmd) return [{ fileName: "风物琴（全音域短延音）.sf2", url: asset("soundfonts/Windsong-Lyre.sf2") }];
   return Object.entries(bundledSoundfontUrls)
     .map(([sourcePath, url]) => ({
       fileName: sourcePath.split("/").pop() ?? sourcePath,

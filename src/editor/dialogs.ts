@@ -4,7 +4,7 @@ import { openInspector } from "../ui/inspector";
 import { retainDetailsScroll } from "../ui/details-scroll-retention";
 import { getThemePreference, setThemePreference, type ThemePreference } from "../ui/theme";
 import { openLayoutPreviewPane } from "../ui/layout-preview-pane";
-import { browserLite } from "../common/edition";
+import { browserCmd, browserLite } from "../common/edition";
 import { showShortcutSettingsDialog } from "../ui/shortcut-settings";
 import { showUnsavedSettingsDialog } from "../ui/app-dialog";
 import { staffBracePathD } from "../layout/brace";
@@ -433,7 +433,8 @@ export function showOptionsDialog(app: App): void {
   playback.append(playbackSummary);
   if (browserLite) {
     const description = document.createElement("p");
-    description.textContent = "轻量版使用本机合成的琴音播放和试听。";
+    description.textContent = browserCmd ? "播放和输入试听使用随包的风物琴（全音域短延音）音源。"
+      : "轻量版使用本机合成的琴音播放和试听。";
     playback.append(description);
   } else {
     playback.append(labeled("播放方式", soundSource), labeled("SF2 文件", soundfontFile),

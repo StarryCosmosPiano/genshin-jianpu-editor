@@ -2,7 +2,7 @@
 // showExportDialog），复用 .modal-overlay/.modal-box 样式 + 本文件专属的 .help-* 样式。
 // 功能帮助 = 可展开主题列表（<details>）；记谱法 = 分节说明 + 实时渲染的 SVG 示例。
 import type { App } from "./app";
-import { browserLite, recognitionEditionMessage } from "../common/edition";
+import { browserCmd, browserLite, recognitionEditionMessage } from "../common/edition";
 import { getShortcutBindings, SHORTCUT_ACTIONS, shortcutLabel } from "./shortcuts";
 
 // ---- 小工具 ----------------------------------------------------------------
@@ -149,7 +149,8 @@ const FEATURE_TOPICS: Topic[] = [
   {
     title: browserLite ? "本地浏览器轻量版" : "识图（图片转简谱）",
     body: browserLite ? [
-      "编辑器在本机运行，使用系统默认浏览器。编辑、播放和导出均可离线使用。使用完毕后，先保存乐谱，再在启动器窗口点击「退出服务」。",
+      browserCmd ? "双击「启动原琴助手.cmd」后会在系统默认浏览器中打开。编辑、风物琴播放和导出均可离线使用。使用完毕后先保存乐谱，再关闭启动器的命令窗口。"
+        : "编辑器在本机运行，使用系统默认浏览器。编辑、播放和导出均可离线使用。使用完毕后，先保存乐谱，再在启动器窗口点击「退出服务」。",
       recognitionEditionMessage,
     ] : [
       "把简谱**图片**（PNG/JPG 等）或 PDF 拖进编辑器任意区域，会自动识别成简谱并载入编辑。识别在**本地离线**完成，浏览器版和桌面版都能用。",

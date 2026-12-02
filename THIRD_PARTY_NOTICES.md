@@ -71,12 +71,9 @@ The Bravura font and metadata are not covered by the project's MIT license.
 
 ## SoundFont files
 
-本仓库和发行包不包含原神游戏音频或任何第三方 SF2 文件。程序仅提供读取用户自备
-SoundFont 的能力。
+Windows 风物琴 CMD 免安装 ZIP 附带「风物琴（全音域短延音）.sf2」，包内路径为 `site/soundfonts/Windsong-Lyre.sf2`。音源内的制作署名为 StarryCosmos，预设名为 Windsong Lyre。原始音频声明为 © HoYoverse / miHoYo. All rights reserved. 文件原注说明用于非商业同人用途，保留原始 SF2 字节和声明。项目的 MIT 许可仅适用于相应的软件代码。
 
-This repository and its release packages do not include Genshin Impact audio
-or any third-party SF2 file. The application only provides support for loading
-user-supplied SoundFonts.
+The Windows CMD portable ZIP includes the Windsong Lyre SoundFont. Its embedded credits identify StarryCosmos as the SoundFont creator and HoYoverse / miHoYo as the original audio rights holder. Its embedded notice describes non-commercial fan use. The source tree and desktop installers keep SoundFonts user-supplied.
 
 ## Windows native runtime dependencies
 

@@ -74,7 +74,7 @@ import {
 } from "../layout/style";
 import { Point } from "../common/geom";
 import { detachedSvgBounds } from "../common/measure";
-import { browserLite, recognitionEditionMessage } from "../common/edition";
+import { browserCmd, browserLite, recognitionEditionMessage } from "../common/edition";
 import { approximateFraction, Fraction } from "../common/fraction";
 import { inputEntryFromNote, sourceAtActiveEnd } from "./input-entry";
 import { keyboardNoteForKey } from "./keyboard-note";
@@ -447,7 +447,7 @@ export class App {
   private _inputDurationDotted = false;
   /** Per-part linear volume in [0,1]; index = part index. Missing = 1 (full). */
   partVolumes: number[] = [];
-  playbackSoundSource: PlaybackSoundSource = "default";
+  playbackSoundSource: PlaybackSoundSource = browserCmd ? "sf2" : "default";
   selectedSoundfontId = "";
   soundfontInstrumentByGroup: Record<string, string> = {};
   soundfontCatalog: SoundfontCatalogEntry[] = [];
@@ -943,7 +943,7 @@ export class App {
         this.partVolumes = s.partVolumes.map((value) =>
           Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1);
       }
-      if (s.playbackSoundSource === "default" || s.playbackSoundSource === "sf2") {
+      if (!browserCmd && (s.playbackSoundSource === "default" || s.playbackSoundSource === "sf2")) {
         this.playbackSoundSource = s.playbackSoundSource;
       }
       if (typeof s.selectedSoundfontId === "string") {
@@ -7835,8 +7835,11 @@ export class App {
     if (this._soundfontLoad) return this._soundfontLoad;
     const task = (async () => {
       this.soundfontCatalog = await readSoundfontCatalog();
-      this.soundfontsLoaded = true;
       const playable = this.soundfontCatalog.filter((entry) => entry.instruments.length > 0);
+      if (browserCmd && !playable.some(entry => entry.instruments.includes("Windsong Lyre"))) {
+        throw new Error("风物琴音源无法读取，请重新完整解压 CMD 版。");
+      }
+      this.soundfontsLoaded = true;
       if (!playable.some((entry) => entry.id === this.selectedSoundfontId)) {
         this.selectedSoundfontId = playable[0]?.id ?? "";
       }
@@ -7907,7 +7910,7 @@ export class App {
   ): void {
     const selected = this.soundfontCatalog.find((entry) =>
       entry.id === soundfontId && entry.instruments.length > 0);
-    this.playbackSoundSource = source === "sf2" && selected ? "sf2" : "default";
+    this.playbackSoundSource = browserCmd || (source === "sf2" && selected) ? "sf2" : "default";
     this.selectedSoundfontId = selected?.id ?? this.selectedSoundfontId;
     this.soundfontInstrumentByGroup = { ...instrumentByGroup };
     this.saveSettings();

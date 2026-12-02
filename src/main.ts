@@ -1,5 +1,5 @@
 import { setupWorkspaceControls } from "./ui/workspace/setup";
-import { browserLite } from "./common/edition";
+import { browserCmd, browserLite } from "./common/edition";
 import { MetaData } from "./smufl/smufl";
 import { ensureFontsReady } from "./common/measure";
 import { asset } from "./common/asset";
@@ -77,7 +77,7 @@ async function boot(): Promise<void> {
   window.addEventListener("pagehide", () => app.stopPlayback());
   // Desktop keeps its catalog ready for settings; touch devices fetch it only
   // when the user opens audio settings or plays with an SF2 selected.
-  if (!isTouchWorkspace()) void app.ensureSoundfonts().catch(error => console.warn("读取 SF2 音源失败", error));
+  if (!browserCmd && !isTouchWorkspace()) void app.ensureSoundfonts().catch(error => console.warn("读取 SF2 音源失败", error));
   if (app.restoreLastFileOnStartup) await app.tryRestoreLastFile();
 }
 

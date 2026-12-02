@@ -62,7 +62,7 @@ An open-source jianpu editor, MIDI converter, and score typesetter for Genshin m
 
 ### 音源说明
 
-仓库和发行包**不分发 SF2 文件**，但程序完整支持 SF2 播放：
+Windows CMD 免安装 ZIP 随包提供风物琴音源，第一次播放和输入试听时自动加载。桌面安装版支持使用自己的 SF2 文件。
 
 1. 在桌面版右上角打开「设置」，切到「播放」分页。
 2. 点击「打开音源文件夹」。
@@ -79,11 +79,11 @@ An open-source jianpu editor, MIDI converter, and score typesetter for Genshin m
 下载对应安装包：
 
 - **Windows x64 浏览器轻量版**使用系统默认浏览器（如 Chrome、Edge）在本机打开编辑器。可离线编辑、播放、查看五线谱和导出 PDF。图片和 PDF 识谱请使用完整版。[下载 v0.5.0 轻量安装包](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-setup.exe)
-- **Windows x64 免安装 ZIP**包含相同的轻量版启动器。选择「全部解压」，双击 `Yuanqin.Editor.Lite.exe` 即可打开编辑器。[下载 v0.5.0 免安装 ZIP](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-portable.zip)
+- **Windows 风物琴 CMD 免安装 ZIP**解压后双击 `启动原琴助手.cmd`，默认浏览器会打开本机编辑器。包内提供风物琴 SF2，支持离线播放和输入试听。使用完毕先保存，再关闭命令窗口。[下载 v0.5.0 风物琴 CMD 版](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-portable.zip)
 - **Windows x64 完整版**的文件名以 `_x64-setup.exe` 结尾，含离线 WebView2 安装程序和本地识谱模型。
 - **macOS Apple Silicon**：下载 `.dmg` 文件后拖入“应用程序”。
 
-安装包不包含 SF2 音源。当前发布包未使用商业代码签名证书，首次运行时 Windows
+当前桌面安装包未使用商业代码签名证书，首次运行时 Windows
 SmartScreen 或 macOS Gatekeeper 可能显示安全提示。
 
 ### 快速开始
@@ -189,8 +189,7 @@ when needed; both views stay in sync, and notes can be edited on the score.
 
 ### SoundFonts
 
-The repository and release packages **do not distribute SF2 files**. SF2 playback is supported through user-provided
-files:
+The Windows CMD portable ZIP loads its bundled Windsong Lyre bank for playback and note preview. Desktop installers support user-provided SF2 files.
 
 1. In the desktop app, open **Settings** in the upper-right corner and select **Playback**.
 2. Select **Open SoundFont folder**.
@@ -207,12 +206,12 @@ No Node.js, Rust, or other development tools are required. Open
 and download the package for your platform:
 
 - **Windows x64 Browser Lite** opens the editor locally in the system default browser. Editing, playback, staff notation and PDF export work offline. Image and PDF recognition are available in the full edition. [Download the v0.5.0 lightweight installer](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-setup.exe)
-- **Windows x64 portable ZIP** contains the same Browser Lite launcher. Choose **Extract All** and double-click `Yuanqin.Editor.Lite.exe`. [Download the v0.5.0 portable ZIP](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-portable.zip)
+- **Windows CMD portable ZIP with Windsong Lyre** opens the local editor in the default browser. Extract the entire ZIP, double-click `启动原琴助手.cmd` and keep its command window open while editing. Playback and note preview use the included SF2 offline. [Download the v0.5.0 CMD portable ZIP](https://github.com/StarryCosmosPiano/genshin-jianpu-editor/releases/download/yuanqin-v0.5.0/Yuanqin.Editor_0.5.0_x64-browser-lite-portable.zip)
 - **Windows x64 full edition** uses the installer ending in `_x64-setup.exe`. It includes the offline WebView2 installer and local recognition models.
 - **macOS Apple Silicon:** download the `.dmg` and drag the app into
   Applications.
 
-Release packages do not contain SF2 SoundFonts. The current builds are not
+The current desktop installers are not
 commercially code-signed, so Windows SmartScreen or macOS Gatekeeper may show
 a warning on first launch.
 

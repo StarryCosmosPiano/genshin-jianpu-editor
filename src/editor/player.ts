@@ -7,7 +7,7 @@
 
 import { Soundfont, Soundfont2, type Smplr, type StopFn } from "smplr";
 import { parseSoundfont } from "./soundfonts";
-import { browserLite } from "../common/edition";
+import { browserCmd, browserLite } from "../common/edition";
 import { localKeyboard } from "./local-keyboard";
 import { Chord, type Note } from "../score/score";
 import {
@@ -150,6 +150,7 @@ export class ScorePlayer {
         if (sf2) {
           try { bank.byPart = await this.loadSf2Instruments(ctx, sf2, bank.instruments, () => this.bank === bank); }
           catch (error) {
+            if (browserCmd) throw error;
             for (const instrument of bank.instruments) instrument.dispose();
             if (this.bank !== bank) return;
             console.warn("SF2 playback failed; using piano", error);

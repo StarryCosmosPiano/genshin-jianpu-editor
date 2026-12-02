@@ -12,11 +12,15 @@ const host = process.env.TAURI_DEV_HOST;
 const base = process.env.BASE_PATH || "/";
 
 // https://vite.dev/config/
+const localBrowserModes = new Set(["browser-lite", "browser-cmd"]);
 export default defineConfig(({ mode }) => ({
-  base: mode === "browser-lite" ? "/" : base,
-  define: { __BROWSER_LITE__: mode === "browser-lite" },
-  plugins: [mode === "browser-lite" ? browserLiteAssets() : copyPdfjsCodecs(), ignoreEditorOutput()],
-  build: mode === "browser-lite" ? { outDir: "artifacts/browser-lite/site", copyPublicDir: false } : {},
+  base: localBrowserModes.has(mode) ? "/" : base,
+  define: { __BROWSER_LITE__: localBrowserModes.has(mode), __BROWSER_CMD__: mode === "browser-cmd" },
+  plugins: [localBrowserModes.has(mode) ? browserLiteAssets() : copyPdfjsCodecs(), ignoreEditorOutput()],
+  build: localBrowserModes.has(mode) ? {
+    outDir: mode === "browser-cmd" ? "artifacts/browser-lite/cmd-site" : "artifacts/browser-lite/site",
+    copyPublicDir: false,
+  } : {},
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
